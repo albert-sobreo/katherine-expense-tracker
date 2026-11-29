@@ -22,6 +22,7 @@ struct HomeView: View {
     @State private var showBudget = false
     @State private var showLoans = false
     @State private var showSettings = false
+    @State private var showSearch = false
     @State private var repeating: Entry?
     @State private var viewingLoan: LoanLine.Ref?
     @AppStorage(Budget.key) private var budget = 0
@@ -211,6 +212,7 @@ struct HomeView: View {
         .sheet(item: $viewingAccount) { EntriesView(account: $0) }
         .sheet(isPresented: $showLoans) { LoansView() }
         .sheet(item: $repeating) { EntryView(template: $0) }
+        .sheet(isPresented: $showSearch) { SearchView() }
         #else
         .sheet(item: $editingEntry) { entry in EntryView(editing: entry).frame(minWidth: 420, minHeight: 760) }
         .sheet(isPresented: $showSheet) { EntriesView(month: month).frame(minWidth: 420, minHeight: 760) }
@@ -219,6 +221,7 @@ struct HomeView: View {
         .sheet(isPresented: $showLoans) { LoansView().frame(minWidth: 420, minHeight: 760) }
         .sheet(item: $repeating) { EntryView(template: $0).frame(minWidth: 420, minHeight: 760) }
         .sheet(isPresented: $showEntry) { EntryView().frame(minWidth: 420, minHeight: 760) }
+        .sheet(isPresented: $showSearch) { SearchView().frame(minWidth: 420, minHeight: 760) }
         #endif
     }
 
@@ -242,6 +245,9 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Month, \(month.formatted(.dateTime.month(.wide).year()))")
             Spacer()
+            circleButton("magnifyingglass", p) { showSearch = true }
+                .accessibilityLabel("Search entries")
+                .keyboardShortcut("f", modifiers: .command)
             circleButton("tablecells", active: showingEntries, p, action: openEntries)
                 .accessibilityLabel("Spreadsheet view")
             circleButton("chart.bar", active: showingAnalytics, p, action: openAnalytics)
@@ -605,7 +611,15 @@ struct HomeView: View {
                 .fill(Color(hex: other?.colorHex ?? "#3F3F46"))
                 .frame(width: 34, height: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.outfit(15, .semibold)).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(title).font(.outfit(15, .semibold)).lineLimit(1)
+                    if e.receipt != nil {
+                        Image(systemName: "paperclip")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(p.muted)
+                            .accessibilityLabel("Has receipt")
+                    }
+                }
                 Text(sub + note).font(.outfit(12)).foregroundStyle(p.muted).lineLimit(1)
             }
             Spacer(minLength: 8)

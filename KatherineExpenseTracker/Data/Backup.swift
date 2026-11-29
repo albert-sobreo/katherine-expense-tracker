@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// A full backup in one JSON file: people, accounts (with balances, colors, owners, card details),
-/// entries and the monthly budget. Restoring replaces everything in the app with the file's contents.
+/// entries (with notes and receipt photos) and the monthly budget. Restoring replaces everything in the app with the file's contents.
 struct Backup: Codable {
     struct P: Codable {
         var id: String, name: String, isMe: Bool, sortOrder: Int, createdAt: Date
@@ -19,6 +19,8 @@ struct Backup: Codable {
     struct E: Codable {
         var amountCentavos: Int, kindRaw: String, date: Date, note: String, createdAt: Date, isLoan: Bool
         var fromID: String?, toID: String?
+        /// Receipt photo as JPEG (base64 in the file). Missing in older backups.
+        var receipt: Data?
     }
 
     var app = "Katherine"
@@ -59,7 +61,8 @@ struct Backup: Codable {
             },
             entries: entries.map { e in
                 E(amountCentavos: e.amountCentavos, kindRaw: e.kindRaw, date: e.date, note: e.note,
-                  createdAt: e.createdAt, isLoan: e.isLoan, fromID: e.from.map { id($0) }, toID: e.to.map { id($0) })
+                  createdAt: e.createdAt, isLoan: e.isLoan, fromID: e.from.map { id($0) }, toID: e.to.map { id($0) },
+                  receipt: e.receipt)
             })
     }
 
@@ -112,6 +115,7 @@ struct Backup: Codable {
                               to: e.toID.flatMap { accountByID[$0] }, note: e.note)
             entry.createdAt = e.createdAt
             entry.isLoan = e.isLoan
+            entry.receipt = e.receipt
             context.insert(entry)
         }
         try? context.save()
