@@ -7,7 +7,7 @@ nonisolated struct LogExpenseIntent: AppIntent {
     static var title: LocalizedStringResource { "Log Expense" }
     static var description: IntentDescription { IntentDescription("Saves an expense in Kuarta right away.") }
 
-    @Parameter(title: "Amount", description: "In pesos", requestValueDialog: "How much?")
+    @Parameter(title: "Amount", description: "In the currency set in the app", requestValueDialog: "How much?")
     var amount: Double
 
     @Parameter(title: "Pay From", requestValueDialog: "Pay from which account?")
@@ -41,7 +41,7 @@ nonisolated struct LogIncomeIntent: AppIntent {
     static var title: LocalizedStringResource { "Log Income" }
     static var description: IntentDescription { IntentDescription("Saves income in Kuarta right away.") }
 
-    @Parameter(title: "Amount", description: "In pesos", requestValueDialog: "How much?")
+    @Parameter(title: "Amount", description: "In the currency set in the app", requestValueDialog: "How much?")
     var amount: Double
 
     @Parameter(title: "Into", requestValueDialog: "Into which account?")
@@ -77,7 +77,7 @@ nonisolated struct LogTransferIntent: AppIntent {
         IntentDescription("Saves a transfer between two accounts in Kuarta right away, like paying a card bill or lending money.")
     }
 
-    @Parameter(title: "Amount", description: "In pesos", requestValueDialog: "How much?")
+    @Parameter(title: "Amount", description: "In the currency set in the app", requestValueDialog: "How much?")
     var amount: Double
 
     @Parameter(title: "From", requestValueDialog: "From which account?")

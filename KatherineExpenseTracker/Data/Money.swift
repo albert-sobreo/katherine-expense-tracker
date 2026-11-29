@@ -1,30 +1,35 @@
 import Foundation
 
-/// Peso formatting. Amounts are stored as Int centavos everywhere.
+/// Money formatting in the app-wide currency (Settings > Currency). Amounts are stored as Int hundredths
+/// ("centavos") everywhere, whatever the currency.
 enum Money {
+    /// The current currency's sign, like "₱" or "$".
+    static var symbol: String { Currency.current.symbol }
+
     /// "₱18,420" or "₱18,420.50". Negative amounts get a real minus: "−₱12,400".
     /// `signed` adds "+" to positive amounts, for income rows.
+    /// (Named for pesos, the first currency; it formats whichever one is picked.)
     static func peso(_ centavos: Int, signed: Bool = false) -> String {
         let sign = centavos < 0 ? "−" : (signed && centavos > 0 ? "+" : "")
-        return sign + "₱" + number(abs(centavos))
+        return sign + symbol + number(abs(centavos))
     }
 
-    /// "18,420" or "18,420.50", no peso sign.
+    /// "18,420" or "18,420.50", no currency sign. Currencies without decimals (yen, won) never show them.
     static func number(_ centavos: Int) -> String {
         let value = Double(abs(centavos)) / 100
-        let decimals = centavos % 100 == 0 ? 0 : 2
+        let decimals = centavos % 100 == 0 || Currency.current.decimals == 0 ? 0 : 2
         return value.formatted(.number.grouping(.automatic).precision(.fractionLength(decimals)))
     }
 
     /// Short form for tiles: "₱3,240", "₱42.8k", "−₱12.4k".
     static func short(_ centavos: Int) -> String {
         let sign = centavos < 0 ? "−" : ""
-        let pesos = Double(abs(centavos)) / 100
-        if pesos >= 10_000 {
-            let k = (pesos / 100).rounded() / 10
-            return sign + "₱" + k.formatted(.number.precision(.fractionLength(0...1))) + "k"
+        let units = Double(abs(centavos)) / 100
+        if units >= 10_000 {
+            let k = (units / 100).rounded() / 10
+            return sign + symbol + k.formatted(.number.precision(.fractionLength(0...1))) + "k"
         }
-        return sign + "₱" + pesos.rounded().formatted(.number.grouping(.automatic).precision(.fractionLength(0)))
+        return sign + symbol + units.rounded().formatted(.number.grouping(.automatic).precision(.fractionLength(0)))
     }
 }
 

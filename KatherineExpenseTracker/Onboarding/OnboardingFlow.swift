@@ -23,6 +23,7 @@ struct WelcomePage: View {
     var onStart: () -> Void
     var onSkip: () -> Void
     @Environment(\.colorScheme) private var scheme
+    @State private var pickingCurrency = false
 
     var body: some View {
         let p = Palette.of(scheme)
@@ -50,7 +51,7 @@ struct WelcomePage: View {
             .accessibilityHidden(true)
 
             VStack(spacing: 12) {
-                Text("Every peso,\none row.")
+                Text(Currency.current.word.map { "Every \($0),\none row." } ?? "Every expense,\none row.")
                     .font(.outfit(36, .bold))
                     .multilineTextAlignment(.center)
                 Text("Log spending as fast as your spreadsheet. Your accounts, and the ones you handle for others, in one place.")
@@ -63,12 +64,27 @@ struct WelcomePage: View {
 
             Spacer()
 
+            // Starts as the device's currency; easy to fix here before anything is logged.
+            Button { pickingCurrency = true } label: {
+                let c = Currency.current
+                HStack(spacing: 4) {
+                    Text("Amounts in \(c.code) (\(c.symbol))").foregroundStyle(p.muted)
+                    Text("Change").fontWeight(.semibold)
+                }
+                .font(.outfit(14))
+                .frame(height: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 4)
+
             PrimaryButton(title: "Get started", action: onStart)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)
         }
         .foregroundStyle(p.fg)
         .background(p.bg)
+        .sheet(isPresented: $pickingCurrency) { CurrencySheet() }
     }
 }
 

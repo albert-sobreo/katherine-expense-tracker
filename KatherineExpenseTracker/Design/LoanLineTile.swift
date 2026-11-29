@@ -38,6 +38,6 @@ struct LoanLineTile: View {
         .frame(width: 88, height: 80)
         .scaleEffect(0.95)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(line.name) loan, \(line.status.lowercased()) \(Money.number(abs(line.balance))) pesos")
+        .accessibilityLabel("\(line.name) loan, \(line.status.lowercased()) \(Money.peso(abs(line.balance)))")
     }
 }

@@ -246,13 +246,12 @@ enum CSV {
         return nil
     }
 
-    /// "₱1,250.50", "PHP 1250", "-300", "(300)" → centavos, with sign.
+    /// "₱1,250.50", "PHP 1250", "$300", "-300", "(300)" → centavos, with sign.
+    /// Any currency sign or code is ignored; commas are read as thousands separators.
     static func parseAmount(_ s: String) -> Int? {
-        var t = s.replacingOccurrences(of: "₱", with: "")
-            .replacingOccurrences(of: "PHP", with: "", options: .caseInsensitive)
-            .replacingOccurrences(of: "Php", with: "")
-            .replacingOccurrences(of: ",", with: "")
-            .replacingOccurrences(of: " ", with: "")
+        // Drop codes and abbreviations first, with their dot ("Rs. 500", "Php. 80"), then anything that isn't part of the number.
+        let noLetters = s.replacingOccurrences(of: "\\p{L}+\\.?", with: "", options: .regularExpression)
+        var t = String(noLetters.filter { ($0.isASCII && $0.isNumber) || ".-−()".contains($0) })
         var negative = false
         if t.hasPrefix("(") && t.hasSuffix(")") { negative = true; t = String(t.dropFirst().dropLast()) }
         if t.hasPrefix("-") || t.hasPrefix("−") { negative = true; t = String(t.dropFirst()) }

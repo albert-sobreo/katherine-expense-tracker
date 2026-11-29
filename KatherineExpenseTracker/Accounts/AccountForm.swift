@@ -307,7 +307,7 @@ struct AccountForm: View {
 
     /// The typed starting amount, signed: negative for a card or for money Kath owes on a loan.
     private var signedOpening: Int {
-        let typed = Double(opening.replacingOccurrences(of: ",", with: "")).map { Int(($0 * 100).rounded()) } ?? 0
+        let typed = AmountText.centavos(opening) ?? 0
         if isLoan { return theyOwe ? typed : -typed }
         return kind == .credit ? -typed : typed
     }
@@ -368,7 +368,7 @@ struct AccountForm: View {
                  ? (isLoan ? "Amount now" : (kind == .credit ? "Owed now" : "Balance now"))
                  : (isLoan ? "Starting amount" : (kind == .credit ? "Owed at start" : "Starting balance")))
                 .font(.outfit(14, .medium))
-            TextField("₱0", text: $opening)
+            TextField(Money.symbol + "0", text: $opening)
                 .font(.barlow(19))
                 .multilineTextAlignment(.trailing)
                 .decimalPad()
@@ -386,7 +386,7 @@ struct AccountForm: View {
         HStack(spacing: 0) {
             HStack {
                 Text("Limit").font(.outfit(14, .medium))
-                TextField("₱0", text: $limit)
+                TextField(Money.symbol + "0", text: $limit)
                     .font(.barlow(19))
                     .multilineTextAlignment(.trailing)
                     .numberPad()
@@ -577,7 +577,7 @@ struct AccountForm: View {
 
     /// "1250" or "1250.5" for a text field, no grouping.
     private static func plain(_ centavos: Int) -> String {
-        centavos % 100 == 0 ? String(centavos / 100) : String(format: "%.2f", Double(centavos) / 100)
+        AmountText.editable(centavos)
     }
 
 }

@@ -44,9 +44,9 @@ struct BalanceTile: View {
         .scaleEffect(0.95)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(account.isLoan
-            ? "\(account.name) loan, \(account.loanStatus.lowercased()) \(Money.number(abs(account.balanceCentavos))) pesos"
+            ? "\(account.name) loan, \(account.loanStatus.lowercased()) \(Money.peso(abs(account.balanceCentavos)))"
             : account.kind == .credit
-            ? "\(account.name), owes \(Money.number(-account.balanceCentavos)) pesos"
-            : "\(account.name), balance \(Money.number(account.balanceCentavos)) pesos")
+            ? "\(account.name), owes \(Money.peso(-account.balanceCentavos))"
+            : "\(account.name), balance \(Money.peso(account.balanceCentavos))")
     }
 }

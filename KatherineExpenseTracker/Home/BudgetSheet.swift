@@ -15,8 +15,7 @@ struct BudgetSheet: View {
     @State private var askDiscard = false
 
     private var centavos: Int {
-        guard let d = Double(text.replacingOccurrences(of: ",", with: "")) else { return 0 }
-        return Int((d * 100).rounded())
+        AmountText.centavos(text) ?? 0
     }
 
     private var dirty: Bool { centavos != budget && !(text.isEmpty && budget == 0) }
@@ -40,7 +39,7 @@ struct BudgetSheet: View {
                 .font(.outfit(14)).foregroundStyle(p.muted)
 
             HStack(spacing: 8) {
-                Text("₱").font(.barlow(30, .medium)).foregroundStyle(p.muted)
+                Text(Money.symbol).font(.barlow(30, .medium)).foregroundStyle(p.muted)
                 TextField("0", text: $text)
                     .textFieldStyle(.plain)
                     .font(.barlow(44))
@@ -78,7 +77,7 @@ struct BudgetSheet: View {
         .background(p.bg)
         .presentationDetents([.medium])
         .onAppear {
-            if budget > 0 { text = EntryView.sanitize(Money.number(budget)) }
+            if budget > 0 { text = EntryView.sanitize(AmountText.editable(budget)) }
             focused = true
         }
         .discardGuard(dirty: dirty, asking: $askDiscard) { dismiss() }

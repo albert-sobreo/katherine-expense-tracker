@@ -14,7 +14,7 @@ enum EntryKind: String, Codable, CaseIterable {
 /// - Transfer: money moved between two accounts, including paying a credit card bill.
 @Model
 final class Entry {
-    /// Always positive, in centavos (₱350.00 = 35000), to avoid rounding errors.
+    /// Always positive, in hundredths (350.00 = 35000), to avoid rounding errors.
     var amountCentavos: Int = 0
     var kindRaw: String = EntryKind.expense.rawValue
     var date: Date = Date()

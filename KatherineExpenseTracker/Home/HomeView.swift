@@ -264,7 +264,7 @@ struct HomeView: View {
                 .font(.outfit(11, .semibold)).tracking(2)
                 .foregroundStyle(p.muted)
             ZStack {
-                Text("₱")
+                Text(Money.symbol)
                     .font(.barlow(30, .medium))
                     .foregroundStyle(p.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
