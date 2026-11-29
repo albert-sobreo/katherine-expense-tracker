@@ -634,7 +634,6 @@ struct EntryView: View {
         let isYesterday = cal.isDateInYesterday(date)
         let other = !isToday && !isYesterday
         return VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("Date").padding(.horizontal, 4)
             HStack(spacing: 8) {
                 dateChip("Today", on: isToday, p) {
                     date = .now
