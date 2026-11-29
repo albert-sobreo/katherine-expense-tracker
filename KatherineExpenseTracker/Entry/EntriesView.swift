@@ -626,5 +626,5 @@ struct EntriesView: View {
 
 #Preview {
     EntriesView(month: .now)
-        .modelContainer(for: [Person.self, Account.self, Entry.self], inMemory: true)
+        .modelContainer(for: [Person.self, Account.self, Entry.self, SpendCategory.self], inMemory: true)
 }
