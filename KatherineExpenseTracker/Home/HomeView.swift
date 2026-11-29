@@ -595,7 +595,15 @@ struct HomeView: View {
                 .fill(Color(hex: other?.colorHex ?? "#3F3F46"))
                 .frame(width: 34, height: 34)
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.outfit(15, .semibold)).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(title).font(.outfit(15, .semibold)).lineLimit(1)
+                    if e.receipt != nil {
+                        Image(systemName: "paperclip")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(p.muted)
+                            .accessibilityLabel("Has receipt")
+                    }
+                }
                 Text(sub + note).font(.outfit(12)).foregroundStyle(p.muted).lineLimit(1)
             }
             Spacer(minLength: 8)
