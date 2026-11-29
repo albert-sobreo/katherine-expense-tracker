@@ -87,6 +87,11 @@ extension Font {
         default: nil
         }
     }
+
+    /// Unbounded ExtraBold, only for the KUARTA wordmark.
+    static func unbounded(_ size: CGFloat) -> Font {
+        .custom("Unbounded-ExtraBold", size: size)
+    }
 }
 
 extension DynamicTypeSize {
@@ -95,6 +100,19 @@ extension DynamicTypeSize {
     static let appMaximum: DynamicTypeSize = .xxxLarge
     /// The cap for fixed-size pieces: the 88 by 80 account tiles and the spreadsheet rows.
     static let compactMaximum: DynamicTypeSize = .xLarge
+}
+
+/// The app's name as a logo: KUARTA in Unbounded ExtraBold, all caps.
+struct Wordmark: View {
+    var size: CGFloat = 32
+
+    var body: some View {
+        Text("KUARTA")
+            .font(.unbounded(size))
+            .tracking(size * 0.02)
+            .accessibilityLabel("Kuarta")
+            .accessibilityAddTraits(.isHeader)
+    }
 }
 
 /// The small uppercase, tracked label used above every section.

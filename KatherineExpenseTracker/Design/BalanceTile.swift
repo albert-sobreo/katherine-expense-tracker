@@ -30,6 +30,7 @@ struct BalanceTile: View {
             .padding(.top, 10)
             .padding(.horizontal, 11)
             Text(Money.short(account.balanceCentavos))
+                .privateAmount()
                 .font(.barlow(19))
                 .monospacedDigit()
                 .lineLimit(1)
