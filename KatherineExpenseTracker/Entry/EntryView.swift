@@ -23,7 +23,7 @@ struct EntryView: View {
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Account.sortOrder) private var accounts: [Account]
     @Query(sort: \Entry.date, order: .reverse) private var pastEntries: [Entry]
-    @Query(sort: \SpendCategory.sortOrder) private var categories: [SpendCategory]
+    @Query(sort: \SpendCategory.sortOrder) private var allCategories: [SpendCategory]
 
     @State private var kind: EntryKind = .expense
     @State private var amountText = ""
@@ -150,7 +150,6 @@ struct EntryView: View {
                         formChoice = .init(person: nil, payee: kind == .expense)
                     }
                     if let name = newPayeeName, kind == .expense, toID == nil { newPayeeHint(name, p) }
-                    if kind == .expense { categoryRow(p) }
                     if let person = loanOther?.owner { loanToggle(person, p).id("loanToggle") }
                     extras(p)
                 }
@@ -236,19 +235,21 @@ struct EntryView: View {
             // Lending to someone from Expense: loans move money, they aren't spending.
             if kind == .expense, account(id)?.isLoan == true { switchToTransfer() }
             // A payee you've used before brings its category along, so most expenses need no extra tap.
-            if kind == .expense, !categoryTouched, let payee = account(id), let usual = payee.usualCategoryKey,
-               categories.contains(where: { $0.key == usual }) {
-                withAnimation(.easeOut(duration: 0.15)) {
-                    categoryKey = usual
-                    categoryFrom = payee.name
-                }
-            }
+            if kind == .expense { fillCategory(from: account(id)) }
         }
         .onChange(of: fromID) { _, id in
             // Borrowing or a payback from Income: same, it's a Transfer.
             if kind == .income, account(id)?.isLoan == true { switchToTransfer() }
+            // Same for who paid you: Salary brings Salary.
+            if kind == .income { fillCategory(from: account(id)) }
         }
         .onChange(of: kind) {
+            // Spending and income have their own categories: a pick from the other list doesn't carry over.
+            if let key = categoryKey, !categories.contains(where: { $0.key == key }) {
+                categoryKey = nil
+                categoryFrom = nil
+                categoryTouched = false
+            }
             if skipDefaults {
                 skipDefaults = false
                 return
@@ -303,13 +304,22 @@ struct EntryView: View {
         let dark = scheme == .dark
         let size = amountSize
         return VStack(spacing: 6) {
-            Text(kind.rawValue.uppercased())
-                .font(.outfit(11, .semibold))
-                .tracking(1.8)
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                // The Expense / Income / Transfer switch below already says this.
-                .accessibilityHidden(true)
+            HStack {
+                Text(kind.rawValue.uppercased())
+                    .font(.outfit(11, .semibold))
+                    .tracking(1.8)
+                    .foregroundStyle(.white.opacity(0.6))
+                    // The Expense / Income / Transfer switch below already says this.
+                    .accessibilityHidden(true)
+                Spacer()
+                if kind != .transfer, let from = categoryFrom, categoryKey != nil {
+                    Text("Category from \(from)")
+                        .font(.outfit(11, .medium))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .lineLimit(1)
+                        .transition(.opacity)
+                }
+            }
 
             ZStack {
                 Text(Money.symbol)
@@ -347,6 +357,8 @@ struct EntryView: View {
             }
             .frame(height: 110)
             .animation(.easeOut(duration: 0.1), value: size)
+
+            if kind != .transfer { categoryChips }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
@@ -508,51 +520,46 @@ struct EntryView: View {
         .background(p.chip, in: .rect(cornerRadius: 16))
     }
 
-    /// What the expense was for, as one row of pill chips. Optional; tap the picked one again to clear it.
+    /// The categories for this kind of entry: spending ones on Expense, income ones on Income.
+    private var categories: [SpendCategory] { allCategories.filter { $0.isIncome == (kind == .income) } }
+
+    /// Fills in the payee's usual category, unless one was picked by hand.
+    private func fillCategory(from payee: Account?) {
+        guard !categoryTouched, let payee, let usual = payee.usualCategoryKey,
+              categories.contains(where: { $0.key == usual }) else { return }
+        withAnimation(.easeOut(duration: 0.15)) {
+            categoryKey = usual
+            categoryFrom = payee.name
+        }
+    }
+
+    /// What the expense was for, or where the income came from: one scroll of pill chips along the bottom of the amount card.
+    /// Optional; tap the picked one again to clear it. Picking a payee fills it in from that payee.
     @ViewBuilder
-    private func categoryRow(_ p: Palette) -> some View {
+    private var categoryChips: some View {
         if !categories.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    SectionLabel("Category")
-                    Spacer()
-                    Text(categoryHint)
-                        .font(.outfit(12, .medium))
-                        .foregroundStyle(p.muted)
-                        .lineLimit(1)
-                        .contentTransition(.opacity)
-                }
-                .padding(.horizontal, 4)
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(categories) { c in
-                                categoryChip(c, on: c.key == categoryKey, p).id(c.key)
-                            }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(categories) { c in
+                            categoryChip(c, on: c.key == categoryKey).id(c.key)
                         }
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 2)
                     }
-                    .scrollIndicators(.hidden)
-                    .padding(.horizontal, -4)
-                    .onChange(of: categoryKey) { _, new in
-                        // A category filled in from the payee may sit off screen: bring it into view.
-                        guard let new else { return }
-                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(new, anchor: .center) }
-                    }
+                    .padding(.horizontal, 2)
+                }
+                .scrollIndicators(.hidden)
+                .onChange(of: categoryKey) { _, new in
+                    // A category filled in from the payee may sit off screen: bring it into view.
+                    guard let new else { return }
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(new, anchor: .center) }
                 }
             }
             .transition(.opacity)
         }
     }
 
-    /// Right side of the Category label: where it came from, or that it's optional.
-    private var categoryHint: String {
-        guard categoryKey != nil else { return "Optional" }
-        return categoryFrom.map { "Picked from \($0)" } ?? ""
-    }
-
-    private func categoryChip(_ c: SpendCategory, on: Bool, _ p: Palette) -> some View {
+    /// White on the dark amount card; the picked one turns white with dark text.
+    private func categoryChip(_ c: SpendCategory, on: Bool) -> some View {
         Button {
             categoryTouched = true
             withAnimation(.easeOut(duration: 0.15)) {
@@ -560,17 +567,19 @@ struct EntryView: View {
                 categoryFrom = nil
             }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: c.symbol).font(.system(size: 13, weight: .semibold))
-                Text(c.name).font(.outfit(14, .medium)).lineLimit(1)
+            HStack(spacing: 5) {
+                Image(systemName: c.symbol).font(.system(size: 12, weight: .semibold))
+                Text(c.name).font(.outfit(13, .medium)).lineLimit(1)
             }
-            .padding(.horizontal, 13)
-            .frame(height: 36)
-            .foregroundStyle(on ? p.bg : p.fg)
-            .background(on ? p.fg : p.chip, in: .capsule)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .foregroundStyle(on ? Color(hex: "#1D161E") : Color.white.opacity(0.85))
+            .background(on ? Color.white : Color.white.opacity(0.1), in: .capsule)
+            .overlay(Capsule().strokeBorder(Color.white.opacity(on ? 0 : 0.12), lineWidth: 1))
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Category \(c.name)")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -976,7 +985,7 @@ struct EntryView: View {
         // A repeated entry is a new purchase: it doesn't take the old receipt.
         receipt = e === editing ? e.receipt : nil
         // An older expense with no category shows its payee's usual one, the same one Analytics counts it under.
-        categoryKey = e.effectiveCategoryKey
+        categoryKey = e.category(in: allCategories)?.key
         categoryTouched = true
     }
 
@@ -1011,8 +1020,8 @@ struct EntryView: View {
             editing.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
             if editing.receipt != receipt { editing.receipt = receipt }
             editing.isLoan = isLoan && loanOther != nil
-            editing.categoryKey = kind == .expense ? (categoryKey ?? "") : ""
-            if kind == .expense { rememberCategory(for: editing.to) }
+            editing.categoryKey = kind == .transfer ? "" : (categoryKey ?? "")
+            if kind != .transfer { rememberCategory(for: kind == .income ? editing.from : editing.to) }
             try? context.save()
             dismiss()
             return
@@ -1031,11 +1040,11 @@ struct EntryView: View {
         let loan = isLoan && loanOther != nil
         // Repeat with a date after today only sets it up: the first one comes on that day.
         let startsLater = canRepeat && repeatFrequency != nil && Calendar.current.startOfDay(for: date) > Calendar.current.startOfDay(for: .now)
-        if kind == .expense { rememberCategory(for: payee) }
+        if kind != .transfer { rememberCategory(for: kind == .income ? account(fromID) : payee) }
         if !startsLater {
             let entry = Entry(amountCentavos: amount, kind: kind, date: date, from: account(fromID), to: payee, note: trimmed)
             entry.isLoan = loan
-            if kind == .expense { entry.categoryKey = categoryKey ?? "" }
+            if kind != .transfer { entry.categoryKey = categoryKey ?? "" }
             entry.receipt = receipt
             context.insert(entry)
         }
@@ -1073,13 +1082,11 @@ struct EntryView: View {
         note = ""
         showNote = false
         receipt = nil
-        if kind == .expense {
-            toID = nil
-            categoryKey = nil
-            categoryFrom = nil
-            categoryTouched = false
-        }
+        if kind == .expense { toID = nil }
         if kind == .income { fromID = nil }
+        categoryKey = nil
+        categoryFrom = nil
+        categoryTouched = false
         amountFocused = true
         Task {
             try? await Task.sleep(for: .seconds(1.8))

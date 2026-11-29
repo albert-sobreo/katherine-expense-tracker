@@ -608,7 +608,8 @@ struct HomeView: View {
             sub = category.map { "\($0.name) · \(describe(e.from))" } ?? "From \(describe(e.from))"
         case .income:
             title = e.from?.name ?? (e.note.isEmpty ? "Income" : e.note)
-            sub = "Into \(describe(e.to))"
+            // "Salary · Into BDO •• 1234" when it has a category.
+            sub = category.map { "\($0.name) · Into \(describe(e.to))" } ?? "Into \(describe(e.to))"
         case .transfer:
             title = e.loanPerson.map { "Loan · \($0.name)" } ?? "Transfer"
             sub = "\(describe(e.from)) to \(describe(e.to))"

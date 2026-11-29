@@ -24,7 +24,8 @@ struct SettingsView: View {
     @State private var addingPerson = false
     @State private var showHomeAccounts = false
     @State private var editingCategory: SpendCategory?
-    @State private var addingCategory = false
+    /// Adding a category: false for spending, true for income.
+    @State private var addingCategory: Bool?
     @State private var showCategories = false
     @Query private var allAccounts: [Account]
     @State private var editingPerson: Person?
@@ -79,14 +80,18 @@ struct SettingsView: View {
 
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline) {
-                            SectionLabel("Categories")
+                            SectionLabel("Spending categories")
                             Spacer()
                             Button("Edit") { showCategories = true }
                                 .buttonStyle(.plain)
                                 .font(.outfit(13, .medium))
                         }
                         .padding(.horizontal, 4)
-                        CategoryChips(categories: categories, onEdit: { editingCategory = $0 }, onAdd: { addingCategory = true })
+                        CategoryChips(categories: categories.filter { !$0.isIncome },
+                                      onEdit: { editingCategory = $0 }, onAdd: { addingCategory = false })
+                        SectionLabel("Income categories").padding(.horizontal, 4).padding(.top, 6)
+                        CategoryChips(categories: categories.filter(\.isIncome),
+                                      onEdit: { editingCategory = $0 }, onAdd: { addingCategory = true })
                     }
 
                     group("Privacy", p) {
@@ -199,7 +204,9 @@ struct SettingsView: View {
         }
         .sheet(item: $editingPerson) { PersonEditSheet(person: $0) }
         .sheet(item: $editingCategory) { CategoryForm(editing: $0) }
-        .sheet(isPresented: $addingCategory) { CategoryForm() }
+        .sheet(isPresented: Binding(get: { addingCategory != nil }, set: { if !$0 { addingCategory = nil } })) {
+            CategoryForm(income: addingCategory ?? false)
+        }
         .sheet(isPresented: $showCategories) { CategoriesSheet() }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             guard case .success(let url) = result else { return }

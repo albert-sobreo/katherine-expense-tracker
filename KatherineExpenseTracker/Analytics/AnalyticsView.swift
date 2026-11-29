@@ -4,7 +4,7 @@ import Accessibility
 
 /// Analytics for Kath's own money (other people's accounts are not counted):
 /// Week / Month / Year switch, spending bars for the period, Income vs spent by month,
-/// and simple "Where it went" (by category or payee) / "Paid from" tables.
+/// and simple "Where it went" (by category or payee) / "Paid from" / "Where it came from" (income) tables.
 struct AnalyticsView: View {
     @State var month: Date
 
@@ -141,6 +141,7 @@ struct AnalyticsView: View {
                 sixMonthCard(p)
                 reportCard("Where it went", rows: whereBy == .category ? byCategory : byPayee, p: p, by: $whereBy)
                 reportCard("Paid from", rows: paidFrom, p: p)
+                reportCard("Where it came from", rows: incomeByCategory, p: p, emptyText: "No income in this")
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -494,9 +495,16 @@ struct AnalyticsView: View {
 
     /// The period's spending grouped by category: the entry's own, else its payee's usual one.
     private var byCategory: [ReportRow] {
-        let byKey = Dictionary(categories.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        return group(inPeriod(myExpenses)) { e in
-            guard let key = e.effectiveCategoryKey, let c = byKey[key] else { return (Categories.noneName, Categories.noneHex) }
+        group(inPeriod(myExpenses)) { e in
+            guard let c = e.category(in: categories) else { return (Categories.noneName, Categories.noneHex) }
+            return (c.name, c.colorHex)
+        }
+    }
+
+    /// The period's income grouped by income category (Salary, Remittance…).
+    private var incomeByCategory: [ReportRow] {
+        group(inPeriod(myIncome)) { e in
+            guard let c = e.category(in: categories) else { return (Categories.noneName, Categories.noneHex) }
             return (c.name, c.colorHex)
         }
     }
@@ -527,7 +535,7 @@ struct AnalyticsView: View {
     }
 
     private func reportCard(_ title: String, rows: [ReportRow], p: Palette,
-                            by: Binding<WhereBy>? = nil) -> some View {
+                            by: Binding<WhereBy>? = nil, emptyText: String = "No spending in this") -> some View {
         let total = rows.reduce(0) { $0 + $1.amount }
         let sep = scheme == .dark ? p.chip : p.bg
         return VStack(alignment: .leading, spacing: 6) {
@@ -548,7 +556,7 @@ struct AnalyticsView: View {
             .accessibilityHidden(true)
 
             if rows.isEmpty {
-                Text("No spending in this \(period.rawValue.lowercased()).")
+                Text("\(emptyText) \(period.rawValue.lowercased()).")
                     .font(.outfit(14)).foregroundStyle(p.muted)
                     .padding(.vertical, 11)
                     .overlay(alignment: .top) { Rectangle().fill(sep).frame(height: 1) }
