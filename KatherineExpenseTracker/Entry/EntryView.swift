@@ -19,6 +19,7 @@ struct EntryView: View {
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Account.sortOrder) private var accounts: [Account]
     @Query(sort: \Entry.date, order: .reverse) private var pastEntries: [Entry]
+    @Query(sort: \SpendCategory.sortOrder) private var categories: [SpendCategory]
 
     @State private var kind: EntryKind = .expense
     @State private var amountText = ""
@@ -47,6 +48,12 @@ struct EntryView: View {
     @State private var showWheel = false
     /// Transfer between Kath and someone else's account: lent or borrowed, shown on the Loans screen.
     @State private var isLoan = false
+    /// Expenses only: the key of the category it was for. Filled from the payee's usual category when a payee is picked.
+    @State private var categoryKey: String?
+    /// Picked by hand (or opened with an entry): the payee no longer fills the category in.
+    @State private var categoryTouched = false
+    /// The payee the category was filled in from, for "Picked from Meralco".
+    @State private var categoryFrom: String?
     /// From a link whose payee isn't in your list yet: added as a payee when you save.
     @State private var newPayeeName: String?
     @AppStorage(LinkedMethods.storageKey) private var linkedMethodsJSON = ""
@@ -133,6 +140,7 @@ struct EntryView: View {
                         formChoice = .init(person: nil, payee: kind == .expense)
                     }
                     if let name = newPayeeName, kind == .expense, toID == nil { newPayeeHint(name, p) }
+                    if kind == .expense { categoryRow(p) }
                     if let person = loanOther?.owner { loanToggle(person, p).id("loanToggle") }
                     extras(p)
                 }
@@ -212,6 +220,14 @@ struct EntryView: View {
         .onChange(of: toID) { _, id in
             // Lending to someone from Expense: loans move money, they aren't spending.
             if kind == .expense, account(id)?.isLoan == true { switchToTransfer() }
+            // A payee you've used before brings its category along, so most expenses need no extra tap.
+            if kind == .expense, !categoryTouched, let payee = account(id), let usual = payee.usualCategoryKey,
+               categories.contains(where: { $0.key == usual }) {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    categoryKey = usual
+                    categoryFrom = payee.name
+                }
+            }
         }
         .onChange(of: fromID) { _, id in
             // Borrowing or a payback from Income: same, it's a Transfer.
@@ -473,6 +489,72 @@ struct EntryView: View {
         }
         .padding(4)
         .background(p.chip, in: .rect(cornerRadius: 16))
+    }
+
+    /// What the expense was for, as one row of pill chips. Optional; tap the picked one again to clear it.
+    @ViewBuilder
+    private func categoryRow(_ p: Palette) -> some View {
+        if !categories.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    SectionLabel("Category")
+                    Spacer()
+                    Text(categoryHint)
+                        .font(.outfit(12, .medium))
+                        .foregroundStyle(p.muted)
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
+                }
+                .padding(.horizontal, 4)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(categories) { c in
+                                categoryChip(c, on: c.key == categoryKey, p).id(c.key)
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                    }
+                    .scrollIndicators(.hidden)
+                    .padding(.horizontal, -4)
+                    .onChange(of: categoryKey) { _, new in
+                        // A category filled in from the payee may sit off screen: bring it into view.
+                        guard let new else { return }
+                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(new, anchor: .center) }
+                    }
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+
+    /// Right side of the Category label: where it came from, or that it's optional.
+    private var categoryHint: String {
+        guard categoryKey != nil else { return "Optional" }
+        return categoryFrom.map { "Picked from \($0)" } ?? ""
+    }
+
+    private func categoryChip(_ c: SpendCategory, on: Bool, _ p: Palette) -> some View {
+        Button {
+            categoryTouched = true
+            withAnimation(.easeOut(duration: 0.15)) {
+                categoryKey = on ? nil : c.key
+                categoryFrom = nil
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: c.symbol).font(.system(size: 13, weight: .semibold))
+                Text(c.name).font(.outfit(14, .medium)).lineLimit(1)
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 36)
+            .foregroundStyle(on ? p.bg : p.fg)
+            .background(on ? p.fg : p.chip, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// Today / Yesterday / a picked date as chips. The wheel opens only for other days.
@@ -792,13 +874,19 @@ struct EntryView: View {
         return a
     }
 
+    /// The payee keeps the category just used, and fills it in next time.
+    private func rememberCategory(for payee: Account?) {
+        guard let payee, payee.isPayee, let categoryKey else { return }
+        if payee.defaultCategoryKey != categoryKey { payee.defaultCategoryKey = categoryKey }
+    }
+
     private func account(_ id: PersistentIdentifier?) -> Account? {
         guard let id else { return nil }
         return accounts.first { $0.persistentModelID == id }
     }
 
     private var fingerprint: String {
-        [String(describing: kind), String(isLoan), amountText, note, String(receipt?.count ?? -1), fromID.map { "\($0)" } ?? "", toID.map { "\($0)" } ?? "",
+        [String(describing: kind), String(isLoan), categoryKey ?? "", amountText, note, String(receipt?.count ?? -1), fromID.map { "\($0)" } ?? "", toID.map { "\($0)" } ?? "",
          String(date.timeIntervalSinceReferenceDate)].joined(separator: "|")
     }
 
@@ -827,6 +915,9 @@ struct EntryView: View {
         toID = e.to?.persistentModelID
         date = e.date
         isLoan = e.isLoan
+        // An older expense with no category shows its payee's usual one, the same one Analytics counts it under.
+        categoryKey = e.effectiveCategoryKey
+        categoryTouched = true
     }
 
     private func save() {
@@ -840,6 +931,8 @@ struct EntryView: View {
             editing.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
             if editing.receipt != receipt { editing.receipt = receipt }
             editing.isLoan = isLoan && loanOther != nil
+            editing.categoryKey = kind == .expense ? (categoryKey ?? "") : ""
+            if kind == .expense { rememberCategory(for: editing.to) }
             try? context.save()
             dismiss()
             return
@@ -858,6 +951,10 @@ struct EntryView: View {
                           from: account(fromID), to: payee,
                           note: note.trimmingCharacters(in: .whitespacesAndNewlines))
         entry.isLoan = isLoan && loanOther != nil
+        if kind == .expense {
+            entry.categoryKey = categoryKey ?? ""
+            rememberCategory(for: payee)
+        }
         entry.receipt = receipt
         context.insert(entry)
         try? context.save()
@@ -873,7 +970,12 @@ struct EntryView: View {
         note = ""
         showNote = false
         receipt = nil
-        if kind == .expense { toID = nil }
+        if kind == .expense {
+            toID = nil
+            categoryKey = nil
+            categoryFrom = nil
+            categoryTouched = false
+        }
         if kind == .income { fromID = nil }
         amountFocused = true
         Task {
@@ -885,7 +987,7 @@ struct EntryView: View {
 
 #Preview {
     EntryView()
-        .modelContainer(for: [Person.self, Account.self, Entry.self], inMemory: true)
+        .modelContainer(for: [Person.self, Account.self, Entry.self, SpendCategory.self], inMemory: true)
 }
 
 /// One of the equal tiles above Save: light card, or dark once it holds something.

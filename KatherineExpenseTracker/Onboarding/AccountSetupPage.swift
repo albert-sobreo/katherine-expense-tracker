@@ -95,5 +95,5 @@ struct AccountSetupPage: View {
 
 #Preview {
     AccountSetupPage(isOnboarding: true, onDone: {})
-        .modelContainer(for: [Person.self, Account.self, Entry.self], inMemory: true)
+        .modelContainer(for: [Person.self, Account.self, Entry.self, SpendCategory.self], inMemory: true)
 }

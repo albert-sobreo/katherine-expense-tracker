@@ -15,12 +15,19 @@ struct Backup: Codable {
         var isPayee: Bool, isLoan: Bool, showOnHome: Bool
         var openingCentavos: Int, sortOrder: Int, createdAt: Date
         var ownerID: String?
+        /// Missing in backups made before categories.
+        var defaultCategoryKey: String?
     }
     struct E: Codable {
         var amountCentavos: Int, kindRaw: String, date: Date, note: String, createdAt: Date, isLoan: Bool
         var fromID: String?, toID: String?
+        /// Missing in backups made before categories.
+        var categoryKey: String?
         /// Receipt photo as JPEG (base64 in the file). Missing in older backups.
         var receipt: Data?
+    }
+    struct C: Codable {
+        var key: String, name: String, symbol: String, colorHex: String, sortOrder: Int, createdAt: Date
     }
 
     var app = "Katherine"
@@ -30,6 +37,8 @@ struct Backup: Codable {
     var people: [P]
     var accounts: [A]
     var entries: [E]
+    /// Missing in backups made before categories; restoring one of those keeps the categories you have.
+    var categories: [C]?
 
     var summary: String {
         let shown = accounts.filter { !$0.isPayee }.count
@@ -42,6 +51,7 @@ struct Backup: Codable {
         let people = (try? context.fetch(FetchDescriptor<Person>())) ?? []
         let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
         let entries = (try? context.fetch(FetchDescriptor<Entry>())) ?? []
+        let categories = (try? context.fetch(FetchDescriptor<SpendCategory>())) ?? []
         var ids: [PersistentIdentifier: String] = [:]
         func id(_ m: some PersistentModel) -> String {
             if let s = ids[m.persistentModelID] { return s }
@@ -57,12 +67,15 @@ struct Backup: Codable {
                   creditLimitCentavos: a.creditLimitCentavos, dueDay: a.dueDay,
                   isPayee: a.isPayee, isLoan: a.isLoan, showOnHome: a.showOnHome,
                   openingCentavos: a.openingCentavos, sortOrder: a.sortOrder, createdAt: a.createdAt,
-                  ownerID: a.owner.map { id($0) })
+                  ownerID: a.owner.map { id($0) }, defaultCategoryKey: a.defaultCategoryKey)
             },
             entries: entries.map { e in
                 E(amountCentavos: e.amountCentavos, kindRaw: e.kindRaw, date: e.date, note: e.note,
                   createdAt: e.createdAt, isLoan: e.isLoan, fromID: e.from.map { id($0) }, toID: e.to.map { id($0) },
-                  receipt: e.receipt)
+                  categoryKey: e.categoryKey, receipt: e.receipt)
+            },
+            categories: categories.map { c in
+                C(key: c.key, name: c.name, symbol: c.symbol, colorHex: c.colorHex, sortOrder: c.sortOrder, createdAt: c.createdAt)
             })
     }
 
@@ -86,6 +99,14 @@ struct Backup: Codable {
         for e in (try? context.fetch(FetchDescriptor<Entry>())) ?? [] { context.delete(e) }
         for a in (try? context.fetch(FetchDescriptor<Account>())) ?? [] { context.delete(a) }
         for p in (try? context.fetch(FetchDescriptor<Person>())) ?? [] { context.delete(p) }
+        if let categories {
+            for c in (try? context.fetch(FetchDescriptor<SpendCategory>())) ?? [] { context.delete(c) }
+            for c in categories {
+                let category = SpendCategory(key: c.key, name: c.name, symbol: c.symbol, colorHex: c.colorHex, sortOrder: c.sortOrder)
+                category.createdAt = c.createdAt
+                context.insert(category)
+            }
+        }
 
         var personByID: [String: Person] = [:]
         for p in people {
@@ -106,6 +127,7 @@ struct Backup: Codable {
             account.openingCentavos = a.openingCentavos
             account.sortOrder = a.sortOrder
             account.createdAt = a.createdAt
+            account.defaultCategoryKey = a.defaultCategoryKey ?? ""
             context.insert(account)
             accountByID[a.id] = account
         }
@@ -115,6 +137,7 @@ struct Backup: Codable {
                               to: e.toID.flatMap { accountByID[$0] }, note: e.note)
             entry.createdAt = e.createdAt
             entry.isLoan = e.isLoan
+            entry.categoryKey = e.categoryKey ?? ""
             entry.receipt = e.receipt
             context.insert(entry)
         }
