@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// The things rarely touched: accounts, Home accounts, currency, budget, privacy, people, CSV, backup and restore, and help.
+/// The things rarely touched: accounts, Home accounts, currency, budget, categories, privacy, people, CSV, backup and restore, and help.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Environment(\.openURL) private var openURL
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Entry.date) private var entries: [Entry]
+    @Query(sort: \SpendCategory.sortOrder) private var categories: [SpendCategory]
     @AppStorage(Budget.key) private var budget = 0
     @AppStorage(AppLock.key) private var appLock = false
     @AppStorage(AppLock.delayKey) private var lockDelay = 0
@@ -20,6 +21,9 @@ struct SettingsView: View {
     @State private var showAccounts = false
     @State private var addingPerson = false
     @State private var showHomeAccounts = false
+    @State private var editingCategory: SpendCategory?
+    @State private var addingCategory = false
+    @State private var showCategories = false
     @Query private var allAccounts: [Account]
     @State private var editingPerson: Person?
     @State private var showImporter = false
@@ -63,6 +67,18 @@ struct SettingsView: View {
                             sub: budget > 0 ? Money.peso(budget) + " a month" : "Not set", p) { showBudget = true }
                     }
 
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            SectionLabel("Categories")
+                            Spacer()
+                            Button("Edit") { showCategories = true }
+                                .buttonStyle(.plain)
+                                .font(.outfit(13, .medium))
+                        }
+                        .padding(.horizontal, 4)
+                        CategoryChips(categories: categories, onEdit: { editingCategory = $0 }, onAdd: { addingCategory = true })
+                    }
+
                     group("Privacy", p) {
                         lockRow(p)
                         if appLock {
@@ -87,13 +103,13 @@ struct SettingsView: View {
                     }
 
                     group("Data", p) {
-                        row("Import from CSV", "square.and.arrow.down", sub: "Date, Type, Amount, From, To, Note", p) {
+                        row("Import from CSV", "square.and.arrow.down", sub: "Date, Type, Amount, From, To, Note, Category", p) {
                             showImporter = true
                         }
                         divider(p)
                         row("Export to CSV", "square.and.arrow.up",
                             sub: "\(entries.count) \(entries.count == 1 ? "entry" : "entries"), opens in Excel", p) {
-                            exportDoc = CSVDocument(text: CSV.export(entries))
+                            exportDoc = CSVDocument(text: CSV.export(entries, categories: categories))
                             showExporter = true
                         }
                     }
@@ -171,6 +187,9 @@ struct SettingsView: View {
                 .presentationDragIndicator(.visible)
         }
         .sheet(item: $editingPerson) { PersonEditSheet(person: $0) }
+        .sheet(item: $editingCategory) { CategoryForm(editing: $0) }
+        .sheet(isPresented: $addingCategory) { CategoryForm() }
+        .sheet(isPresented: $showCategories) { CategoriesSheet() }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
