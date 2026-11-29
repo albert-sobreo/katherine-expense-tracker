@@ -49,11 +49,13 @@ extension Color {
 
 extension Font {
     /// Outfit for all text. One variable font file, so any weight works.
+    /// Scales with Dynamic Type (Settings > Accessibility > Larger Text), following the text style nearest its size.
     static func outfit(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        .custom("Outfit", size: size).weight(weight)
+        bundled("Outfit", size: size).weight(weight)
     }
 
     /// Barlow Condensed for all numbers. Bundled in Medium, SemiBold and Bold.
+    /// Scales with Dynamic Type like `outfit`, except display numbers (40pt and up), which already fill their space.
     static func barlow(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
         let name: String
         switch weight {
@@ -61,8 +63,38 @@ extension Font {
         case .semibold: name = "BarlowCondensed-SemiBold"
         default: name = "BarlowCondensed-Medium"
         }
-        return .custom(name, size: size)
+        return bundled(name, size: size)
     }
+
+    /// A bundled font that grows with Dynamic Type at the rate of the system text style closest to `size`.
+    /// Sizes of 40pt and up stay fixed: they are hero amounts sized to fit their card.
+    private static func bundled(_ name: String, size: CGFloat) -> Font {
+        guard let style = textStyle(near: size) else { return .custom(name, fixedSize: size) }
+        return .custom(name, size: size, relativeTo: style)
+    }
+
+    private static func textStyle(near size: CGFloat) -> Font.TextStyle? {
+        switch size {
+        case ..<11.5: .caption2
+        case ..<12.5: .caption
+        case ..<14: .footnote
+        case ..<16: .subheadline
+        case ..<18.5: .body
+        case ..<21: .title3
+        case ..<25: .title2
+        case ..<31: .title
+        case ..<40: .largeTitle
+        default: nil
+        }
+    }
+}
+
+extension DynamicTypeSize {
+    /// The largest text size the app's layouts are built for. Bigger accessibility sizes are capped here
+    /// so fixed-height rows and buttons keep their shape.
+    static let appMaximum: DynamicTypeSize = .xxxLarge
+    /// The cap for fixed-size pieces: the 88 by 80 account tiles and the spreadsheet rows.
+    static let compactMaximum: DynamicTypeSize = .xLarge
 }
 
 /// The small uppercase, tracked label used above every section.

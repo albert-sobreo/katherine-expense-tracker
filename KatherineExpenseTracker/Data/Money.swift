@@ -16,6 +16,11 @@ enum Money {
         return value.formatted(.number.grouping(.automatic).precision(.fractionLength(decimals)))
     }
 
+    /// For VoiceOver: "18,420 pesos", "minus 12,400 pesos". Reads better than "₱" and "k".
+    static func spoken(_ centavos: Int) -> String {
+        (centavos < 0 ? "minus " : "") + number(centavos) + " pesos"
+    }
+
     /// Short form for tiles: "₱3,240", "₱42.8k", "−₱12.4k".
     static func short(_ centavos: Int) -> String {
         let sign = centavos < 0 ? "−" : ""
