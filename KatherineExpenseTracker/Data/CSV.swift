@@ -195,7 +195,7 @@ enum CSV {
             // A Category column holding real categories sets the category. In a sheet with no payee column,
             // anything else in it is treated as the payee, as before categories existed.
             let categoryText = value(.category)
-            var category = Categories.match(categoryText, in: categories)
+            var category = kind == .transfer ? nil : Categories.match(categoryText, income: kind == .income, in: categories)
             if fromName.isEmpty && toName.isEmpty {
                 let own = value(.account)
                 var other = value(.other)
@@ -235,11 +235,12 @@ enum CSV {
             }
             let entry = Entry(amountCentavos: abs(signed), kind: kind, date: date, from: from, to: to, note: note)
             entry.isLoan = loan
-            if kind == .expense {
+            if kind != .transfer {
                 // A category name we don't have yet, in a sheet that also names the payee: add it.
                 if category == nil, !categoryText.isEmpty, (map[.other] != nil || map[.to] != nil) {
                     let added = SpendCategory(name: categoryText, symbol: "tag", colorHex: Categories.noneHex,
-                                              sortOrder: (categories.map(\.sortOrder).max() ?? 0) + 1)
+                                              sortOrder: (categories.map(\.sortOrder).max() ?? 0) + 1,
+                                              isIncome: kind == .income)
                     context.insert(added)
                     categories.append(added)
                     result.createdCategories.append(categoryText)
@@ -247,7 +248,8 @@ enum CSV {
                 }
                 if let category {
                     entry.categoryKey = category.key
-                    if let to, to.isPayee, to.defaultCategoryKey.isEmpty { to.defaultCategoryKey = category.key }
+                    let payee = kind == .income ? from : to
+                    if let payee, payee.isPayee, payee.defaultCategoryKey.isEmpty { payee.defaultCategoryKey = category.key }
                 }
             }
             context.insert(entry)

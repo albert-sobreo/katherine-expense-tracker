@@ -28,6 +28,8 @@ struct Backup: Codable {
     }
     struct C: Codable {
         var key: String, name: String, symbol: String, colorHex: String, sortOrder: Int, createdAt: Date
+        /// Missing in backups made before income categories.
+        var isIncome: Bool?
     }
 
     var app = "Katherine"
@@ -75,7 +77,8 @@ struct Backup: Codable {
                   categoryKey: e.categoryKey, receipt: e.receipt)
             },
             categories: categories.map { c in
-                C(key: c.key, name: c.name, symbol: c.symbol, colorHex: c.colorHex, sortOrder: c.sortOrder, createdAt: c.createdAt)
+                C(key: c.key, name: c.name, symbol: c.symbol, colorHex: c.colorHex, sortOrder: c.sortOrder, createdAt: c.createdAt,
+                  isIncome: c.isIncome)
             })
     }
 
@@ -102,7 +105,8 @@ struct Backup: Codable {
         if let categories {
             for c in (try? context.fetch(FetchDescriptor<SpendCategory>())) ?? [] { context.delete(c) }
             for c in categories {
-                let category = SpendCategory(key: c.key, name: c.name, symbol: c.symbol, colorHex: c.colorHex, sortOrder: c.sortOrder)
+                let category = SpendCategory(key: c.key, name: c.name, symbol: c.symbol, colorHex: c.colorHex,
+                                             sortOrder: c.sortOrder, isIncome: c.isIncome ?? false)
                 category.createdAt = c.createdAt
                 context.insert(category)
             }

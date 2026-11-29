@@ -19,7 +19,7 @@ struct EntryView: View {
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Account.sortOrder) private var accounts: [Account]
     @Query(sort: \Entry.date, order: .reverse) private var pastEntries: [Entry]
-    @Query(sort: \SpendCategory.sortOrder) private var categories: [SpendCategory]
+    @Query(sort: \SpendCategory.sortOrder) private var allCategories: [SpendCategory]
 
     @State private var kind: EntryKind = .expense
     @State private var amountText = ""
@@ -220,19 +220,21 @@ struct EntryView: View {
             // Lending to someone from Expense: loans move money, they aren't spending.
             if kind == .expense, account(id)?.isLoan == true { switchToTransfer() }
             // A payee you've used before brings its category along, so most expenses need no extra tap.
-            if kind == .expense, !categoryTouched, let payee = account(id), let usual = payee.usualCategoryKey,
-               categories.contains(where: { $0.key == usual }) {
-                withAnimation(.easeOut(duration: 0.15)) {
-                    categoryKey = usual
-                    categoryFrom = payee.name
-                }
-            }
+            if kind == .expense { fillCategory(from: account(id)) }
         }
         .onChange(of: fromID) { _, id in
             // Borrowing or a payback from Income: same, it's a Transfer.
             if kind == .income, account(id)?.isLoan == true { switchToTransfer() }
+            // Same for who paid you: Salary brings Salary.
+            if kind == .income { fillCategory(from: account(id)) }
         }
         .onChange(of: kind) {
+            // Spending and income have their own categories: a pick from the other list doesn't carry over.
+            if let key = categoryKey, !categories.contains(where: { $0.key == key }) {
+                categoryKey = nil
+                categoryFrom = nil
+                categoryTouched = false
+            }
             if skipDefaults {
                 skipDefaults = false
                 return
@@ -291,7 +293,7 @@ struct EntryView: View {
                     .tracking(1.8)
                     .foregroundStyle(.white.opacity(0.6))
                 Spacer()
-                if kind == .expense, let from = categoryFrom, categoryKey != nil {
+                if kind != .transfer, let from = categoryFrom, categoryKey != nil {
                     Text("Category from \(from)")
                         .font(.outfit(11, .medium))
                         .foregroundStyle(.white.opacity(0.5))
@@ -335,7 +337,7 @@ struct EntryView: View {
             .frame(height: 110)
             .animation(.easeOut(duration: 0.1), value: size)
 
-            if kind == .expense { categoryChips }
+            if kind != .transfer { categoryChips }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
@@ -494,7 +496,20 @@ struct EntryView: View {
         .background(p.chip, in: .rect(cornerRadius: 16))
     }
 
-    /// What the expense was for: one scroll of pill chips along the bottom of the amount card.
+    /// The categories for this kind of entry: spending ones on Expense, income ones on Income.
+    private var categories: [SpendCategory] { allCategories.filter { $0.isIncome == (kind == .income) } }
+
+    /// Fills in the payee's usual category, unless one was picked by hand.
+    private func fillCategory(from payee: Account?) {
+        guard !categoryTouched, let payee, let usual = payee.usualCategoryKey,
+              categories.contains(where: { $0.key == usual }) else { return }
+        withAnimation(.easeOut(duration: 0.15)) {
+            categoryKey = usual
+            categoryFrom = payee.name
+        }
+    }
+
+    /// What the expense was for, or where the income came from: one scroll of pill chips along the bottom of the amount card.
     /// Optional; tap the picked one again to clear it. Picking a payee fills it in from that payee.
     @ViewBuilder
     private var categoryChips: some View {
@@ -897,7 +912,7 @@ struct EntryView: View {
         date = e.date
         isLoan = e.isLoan
         // An older expense with no category shows its payee's usual one, the same one Analytics counts it under.
-        categoryKey = e.effectiveCategoryKey
+        categoryKey = e.category(in: allCategories)?.key
         categoryTouched = true
     }
 
@@ -912,8 +927,8 @@ struct EntryView: View {
             editing.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
             if editing.receipt != receipt { editing.receipt = receipt }
             editing.isLoan = isLoan && loanOther != nil
-            editing.categoryKey = kind == .expense ? (categoryKey ?? "") : ""
-            if kind == .expense { rememberCategory(for: editing.to) }
+            editing.categoryKey = kind == .transfer ? "" : (categoryKey ?? "")
+            if kind != .transfer { rememberCategory(for: kind == .income ? editing.from : editing.to) }
             try? context.save()
             dismiss()
             return
@@ -932,9 +947,9 @@ struct EntryView: View {
                           from: account(fromID), to: payee,
                           note: note.trimmingCharacters(in: .whitespacesAndNewlines))
         entry.isLoan = isLoan && loanOther != nil
-        if kind == .expense {
+        if kind != .transfer {
             entry.categoryKey = categoryKey ?? ""
-            rememberCategory(for: payee)
+            rememberCategory(for: kind == .income ? entry.from : payee)
         }
         entry.receipt = receipt
         context.insert(entry)
@@ -951,13 +966,11 @@ struct EntryView: View {
         note = ""
         showNote = false
         receipt = nil
-        if kind == .expense {
-            toID = nil
-            categoryKey = nil
-            categoryFrom = nil
-            categoryTouched = false
-        }
+        if kind == .expense { toID = nil }
         if kind == .income { fromID = nil }
+        categoryKey = nil
+        categoryFrom = nil
+        categoryTouched = false
         amountFocused = true
         Task {
             try? await Task.sleep(for: .seconds(1.8))
