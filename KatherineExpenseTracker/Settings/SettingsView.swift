@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// The things rarely touched: accounts, Home accounts, budget, categories, privacy, people, CSV, backup and restore, and help.
+/// The things rarely touched: accounts, Home accounts, currency, budget, categories, privacy, people, CSV, backup and restore, and help.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -17,6 +17,7 @@ struct SettingsView: View {
     @AppStorage(AppLock.hideAmountsKey) private var hideAmounts = false
 
     @State private var showBudget = false
+    @State private var showCurrency = false
     @State private var showAccounts = false
     @State private var addingPerson = false
     @State private var showHomeAccounts = false
@@ -58,7 +59,10 @@ struct SettingsView: View {
                         }
                     }
 
-                    group("Budget", p) {
+                    group("Money", p) {
+                        let c = Currency.current
+                        row("Currency", "banknote", sub: "\(c.name) (\(c.symbol))", p) { showCurrency = true }
+                        divider(p)
                         row("Monthly budget", "target",
                             sub: budget > 0 ? Money.peso(budget) + " a month" : "Not set", p) { showBudget = true }
                     }
@@ -166,6 +170,7 @@ struct SettingsView: View {
                 guard let backup = pendingRestore else { return }
                 backup.restore(into: context)
                 budget = backup.budget
+                if let code = backup.currency, Currency.with(code: code) != nil { CurrencySetting.shared.code = code }
                 pendingRestore = nil
                 alertTitle = "Restored"
                 importMessage = "Everything is back as of the backup: \(backup.summary)."
@@ -174,6 +179,7 @@ struct SettingsView: View {
             Text("Backup: \(pendingRestore?.summary ?? ""). Everything in the app now is deleted first, on all devices using this iCloud account. Back up first if you might need it.")
         }
         .sheet(isPresented: $showBudget) { BudgetSheet() }
+        .sheet(isPresented: $showCurrency) { CurrencySheet() }
         .sheet(isPresented: $addingPerson) { PersonSheet() }
         .sheet(isPresented: $showHomeAccounts) { HomeAccountsSheet() }
         .sheet(isPresented: $showAccounts) {

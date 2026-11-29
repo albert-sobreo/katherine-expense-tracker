@@ -48,7 +48,7 @@ struct BalanceTile: View {
         .accessibilityLabel(spokenLabel)
     }
 
-    /// "BPI, credit card ending in 3456, owes 12,400 pesos".
+    /// "BPI, credit card ending in 3456, owes 12,400 Philippine pesos".
     private var spokenLabel: String {
         let a = account, b = a.balanceCentavos
         if a.isLoan { return "\(a.name) loan, \(a.loanStatus.lowercased()) \(Money.spoken(abs(b)))" }

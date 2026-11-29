@@ -101,8 +101,7 @@ struct EntryView: View {
     private var mine: [Account] { groups.first { $0.label == "Mine" }?.accounts ?? [] }
 
     private var centavos: Int {
-        guard let d = Double(amountText.replacingOccurrences(of: ",", with: "")) else { return 0 }
-        return Int((d * 100).rounded())
+        AmountText.centavos(amountText) ?? 0
     }
 
     private var canSave: Bool {
@@ -297,7 +296,7 @@ struct EntryView: View {
                 .accessibilityHidden(true)
 
             ZStack {
-                Text("₱")
+                Text(Money.symbol)
                     .font(.barlow(34, .medium))
                     .foregroundStyle(.white.opacity(0.5))
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -322,12 +321,13 @@ struct EntryView: View {
                             .hidden()
                             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { amountNaturalWidth = $0 }
                     }
-                    .padding(.horizontal, 30)
+                    // Room for the currency sign on the left, more for longer ones like "AED".
+                    .padding(.horizontal, 30 + CGFloat(max(0, Money.symbol.count - 1)) * 16)
                     .onChange(of: amountText) { _, new in
                         let clean = Self.sanitize(new)
                         if clean != new { amountText = clean }
                     }
-                    .accessibilityLabel("\(kind.rawValue.capitalized) amount in pesos")
+                    .accessibilityLabel("\(kind.rawValue.capitalized) amount in \(Currency.current.name)")
             }
             .frame(height: 110)
             .animation(.easeOut(duration: 0.1), value: size)
@@ -656,33 +656,39 @@ struct EntryView: View {
 
     // MARK: Logic
 
-    /// Keeps digits, one dot, and at most two decimals, with commas every three digits: "12,500.75".
+    /// Keeps digits, one decimal mark, and at most two decimals (none for yen or won), grouped every
+    /// three digits with the device's separators: "12,500.75", or "12.500,75" where commas are decimals.
     static func sanitize(_ s: String) -> String {
+        let dot = AmountText.decimalSeparator
+        let maxDecimals = Currency.current.decimals
         var out = ""
         var seenDot = false
         var decimals = 0
         for ch in s {
             if ch.isASCII, ch.isNumber {
                 if seenDot {
-                    guard decimals < 2 else { continue }
+                    guard decimals < maxDecimals else { continue }
                     decimals += 1
                 }
                 if !seenDot, out == "0" { out = "" }
                 out.append(ch)
-            } else if ch == "." && !seenDot {
+            } else if ch == dot && !seenDot {
                 seenDot = true
+                // No decimals in this currency: drop the mark and everything typed after it.
+                guard maxDecimals > 0 else { continue }
                 if out.isEmpty { out = "0" }
-                out.append(ch)
+                out.append(".")
             }
         }
         let parts = out.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
         let whole = String(parts.first ?? "").prefix(9)
+        let group = AmountText.groupingSeparator
         var grouped = ""
         for (i, ch) in whole.enumerated() {
-            if i > 0 && (whole.count - i) % 3 == 0 { grouped.append(",") }
+            if i > 0 && (whole.count - i) % 3 == 0 { grouped.append(group) }
             grouped.append(ch)
         }
-        return parts.count > 1 ? grouped + "." + String(parts[1]) : grouped
+        return parts.count > 1 ? grouped + String(dot) + String(parts[1]) : grouped
     }
 
     private struct LastPair: Codable {
@@ -828,7 +834,7 @@ struct EntryView: View {
         applyDefaults()
         if r.hasAmount {
             let c = r.centavos
-            amountText = Self.sanitize(c % 100 == 0 ? String(c / 100) : String(format: "%.2f", Double(c) / 100))
+            amountText = Self.sanitize(AmountText.editable(c))
         }
         date = r.date
         note = r.note
@@ -906,7 +912,7 @@ struct EntryView: View {
             kind = e.kind
         }
         let c = e.amountCentavos
-        amountText = Self.sanitize(c % 100 == 0 ? String(c / 100) : String(format: "%.2f", Double(c) / 100))
+        amountText = Self.sanitize(AmountText.editable(c))
         note = e.note
         showNote = !e.note.isEmpty
         // A repeated entry is a new purchase: it doesn't take the old receipt.
@@ -964,8 +970,7 @@ struct EntryView: View {
             return
         }
 
-        let peso = (Double(amount) / 100).formatted(.number.precision(.fractionLength(2)))
-        withAnimation(.spring(response: 0.35)) { toast = "Saved ₱\(peso) · ready for the next one" }
+        withAnimation(.spring(response: 0.35)) { toast = "Saved \(Money.peso(amount)) · ready for the next one" }
         amountText = ""
         note = ""
         showNote = false
