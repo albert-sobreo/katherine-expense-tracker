@@ -2,11 +2,12 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// The things rarely touched: accounts, Home accounts, budget, people, CSV, and backup and restore.
+/// The things rarely touched: accounts, Home accounts, budget, people, CSV, backup and restore, and help.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.modelContext) private var context
+    @Environment(\.openURL) private var openURL
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Entry.date) private var entries: [Entry]
     @AppStorage(Budget.key) private var budget = 0
@@ -90,6 +91,16 @@ struct SettingsView: View {
                         divider(p)
                         row("Restore from backup", "arrow.counterclockwise", sub: "Replaces everything in the app with the file", p) {
                             showBackupImporter = true
+                        }
+                    }
+
+                    group("About", p) {
+                        row("Help and support", "questionmark.circle", sub: "Common questions and how to reach us", p) {
+                            openURL(Links.support)
+                        }
+                        divider(p)
+                        row("Privacy policy", "hand.raised", sub: "Your data stays on your devices and your iCloud", p) {
+                            openURL(Links.privacy)
                         }
                     }
                 }
@@ -216,4 +227,10 @@ struct SettingsView: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+/// The public pages in the repo's docs/ folder, served by GitHub Pages. Also listed in App Store Connect.
+enum Links {
+    static let support = URL(string: "https://albert-sobreo.github.io/katherine-expense-tracker/")!
+    static let privacy = URL(string: "https://albert-sobreo.github.io/katherine-expense-tracker/privacy.html")!
 }
