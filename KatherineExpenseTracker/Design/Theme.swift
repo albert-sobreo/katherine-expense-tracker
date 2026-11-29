@@ -63,6 +63,24 @@ extension Font {
         }
         return .custom(name, size: size)
     }
+
+    /// Unbounded ExtraBold, only for the KUARTA wordmark.
+    static func unbounded(_ size: CGFloat) -> Font {
+        .custom("Unbounded-ExtraBold", size: size)
+    }
+}
+
+/// The app's name as a logo: KUARTA in Unbounded ExtraBold, all caps.
+struct Wordmark: View {
+    var size: CGFloat = 32
+
+    var body: some View {
+        Text("KUARTA")
+            .font(.unbounded(size))
+            .tracking(size * 0.02)
+            .accessibilityLabel("Kuarta")
+            .accessibilityAddTraits(.isHeader)
+    }
 }
 
 /// The small uppercase, tracked label used above every section.

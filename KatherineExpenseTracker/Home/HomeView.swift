@@ -25,6 +25,7 @@ struct HomeView: View {
     @State private var repeating: Entry?
     @State private var viewingLoan: LoanLine.Ref?
     @AppStorage(Budget.key) private var budget = 0
+    @AppStorage(AppLock.hideAmountsKey) private var hideAmounts = false
     @Environment(\.openDetail) private var openDetail
     @Environment(\.detailRoute) private var detailRoute
 
@@ -180,6 +181,8 @@ struct HomeView: View {
             // Keep the Home Screen widget's numbers current.
             WidgetSnapshot.make(entries: entries, accounts: accounts, budget: budget).save()
         }
+        // Settings > Privacy > Hide amounts on Home. Set before the sheets so they show real numbers.
+        .environment(\.hidesAmounts, hideAmounts)
         .onChange(of: month) { _, m in
             // The right side follows Home's month.
             switch detailRoute {
@@ -270,6 +273,7 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 8)
                 Text(Money.number(t.expense))
+                    .privateAmount()
                     .font(.barlow(84))
                     .monospacedDigit()
                     .lineLimit(1)
@@ -293,6 +297,13 @@ struct HomeView: View {
         .padding(.horizontal, 16)
     }
 
+    /// Days left in this month, today included.
+    private var daysLeftInMonth: Int? {
+        let cal = Calendar.current
+        guard let range = cal.range(of: .day, in: .month, for: .now) else { return nil }
+        return max(range.count - cal.component(.day, from: .now) + 1, 1)
+    }
+
     /// Progress toward the monthly budget, or a small link to set one.
     @ViewBuilder
     private func budgetBar(spent: Int, _ p: Palette) -> some View {
@@ -312,12 +323,22 @@ struct HomeView: View {
                     .frame(height: 6)
                     HStack {
                         Text(over ? "\(Money.peso(spent - budget)) OVER" : "\(Money.peso(budget - spent)) LEFT")
+                            .privateAmount()
                             .font(.outfit(11, .semibold)).tracking(1.4)
                             .foregroundStyle(over ? rose : p.fg)
                         Spacer()
-                        Text("BUDGET \(Money.peso(budget))")
-                            .font(.outfit(11, .semibold)).tracking(1.4)
-                            .foregroundStyle(p.muted)
+                        if !over, isThisMonth, let days = daysLeftInMonth {
+                            // What you can still spend each day, today included, to stay within budget.
+                            Text("\(Money.peso((budget - spent) / days)) A DAY · \(days) \(days == 1 ? "DAY" : "DAYS")")
+                                .privateAmount()
+                                .font(.outfit(11, .semibold)).tracking(1.4)
+                                .foregroundStyle(p.muted)
+                        } else {
+                            Text("BUDGET \(Money.peso(budget))")
+                                .privateAmount()
+                                .font(.outfit(11, .semibold)).tracking(1.4)
+                                .foregroundStyle(p.muted)
+                        }
                     }
                 }
                 .contentShape(.rect)
@@ -346,6 +367,7 @@ struct HomeView: View {
                 .font(.outfit(10, .semibold)).tracking(1.6)
                 .foregroundStyle(p.muted)
             Text(value)
+                .privateAmount()
                 .font(.barlow(22))
                 .monospacedDigit()
                 .foregroundStyle(color ?? p.fg)
@@ -400,6 +422,7 @@ struct HomeView: View {
                 .accessibilityLabel("Accounts")
                 Spacer()
                 Text(Money.peso(total))
+                    .privateAmount()
                     .font(.barlow(16))
                     .monospacedDigit()
                     .contentTransition(.numericText())
@@ -471,7 +494,7 @@ struct HomeView: View {
     private func loanStat(_ label: String, _ value: Int, _ p: Palette) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(label).font(.outfit(13)).foregroundStyle(p.muted)
-            Text(Money.peso(value)).font(.barlow(16)).monospacedDigit()
+            Text(Money.peso(value)).font(.barlow(16)).monospacedDigit().privateAmount()
         }
     }
 
@@ -519,7 +542,7 @@ struct HomeView: View {
                     HStack {
                         Text(dayLabel(day.id))
                         Spacer()
-                        Text(Money.peso(dayTotal(day.entries), signed: true)).font(.barlow(14))
+                        Text(Money.peso(dayTotal(day.entries), signed: true)).font(.barlow(14)).privateAmount()
                     }
                     .font(.outfit(12, .semibold))
                     .foregroundStyle(p.muted)
@@ -585,6 +608,7 @@ struct HomeView: View {
             }
             Spacer(minLength: 8)
             Text(amount)
+                .privateAmount()
                 .font(.barlow(20))
                 .monospacedDigit()
                 .foregroundStyle(e.kind == .transfer ? p.muted : p.fg)
