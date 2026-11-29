@@ -24,6 +24,11 @@ struct EntryView: View {
     @State private var amountText = ""
     @State private var note = ""
     @State private var showNote = false
+    /// Optional receipt photo, already shrunk to JPEG.
+    @State private var receipt: Data?
+    @State private var choosingPhoto = false
+    @State private var shootingPhoto = false
+    @State private var viewingReceipt = false
     @State private var fromID: PersistentIdentifier?
     @State private var toID: PersistentIdentifier?
     @State private var date = Date.now
@@ -128,6 +133,7 @@ struct EntryView: View {
                     }
                     if let name = newPayeeName, kind == .expense, toID == nil { newPayeeHint(name, p) }
                     if let person = loanOther?.owner { loanToggle(person, p).id("loanToggle") }
+                    extras(p)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -175,6 +181,14 @@ struct EntryView: View {
             }
         }
         .sheet(item: $formChoice) { choice in AccountForm(owner: choice.person, payee: choice.payee) }
+        .receiptPicker($receipt, choosing: $choosingPhoto, shooting: $shootingPhoto)
+        .sheet(isPresented: $viewingReceipt) {
+            if let receipt {
+                ReceiptViewer(data: receipt,
+                              onReplace: { addReceipt() },
+                              onRemove: { withAnimation { self.receipt = nil } })
+            }
+        }
         .onAppear {
             if let editing {
                 load(editing)
@@ -296,43 +310,10 @@ struct EntryView: View {
             }
             .frame(height: 110)
             .animation(.easeOut(duration: 0.1), value: size)
-
-            if showNote {
-                TextField("", text: $note, prompt: Text("Note").foregroundStyle(.white.opacity(0.4)))
-                    .focused($noteFocused)
-                    .font(.outfit(14))
-                    .foregroundStyle(.white)
-                    .tint(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 14).frame(height: 34)
-                    .background(.white.opacity(0.1), in: .capsule)
-                noteChips
-            } else {
-                // Add note, with past notes right beside it so one tap sets a note.
-                HStack(spacing: 6) {
-                Button {
-                    withAnimation { showNote = true }
-                    // Focus once the field exists, so she can type right away.
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(60))
-                        noteFocused = true
-                    }
-                } label: {
-                    Label("Add note", systemImage: "text.bubble")
-                        .font(.outfit(12, .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .padding(.horizontal, 14).frame(height: 30)
-                        .background(.white.opacity(0.1), in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                noteChips
-                }
-            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
-        .frame(minHeight: 196)
+        .frame(minHeight: 150)
         .background {
             ZStack {
                 Color(hex: "#1D161E")
@@ -345,6 +326,117 @@ struct EntryView: View {
         }
         .contentShape(.rect)
         .onTapGesture { amountFocused = true }
+    }
+
+    /// Optional extras under the rails, as equal tiles: Note and Receipt. More tiles can join the same row.
+    /// The note field opens under the tiles; when editing, the receipt shows as a large photo card.
+    private func extras(_ p: Palette) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                noteTile(p)
+                receiptTile(p)
+            }
+            if showNote {
+                TextField("", text: $note, prompt: Text("Note").foregroundStyle(p.muted))
+                    .focused($noteFocused)
+                    .font(.outfit(15))
+                    .padding(.horizontal, 16).frame(height: 48)
+                    .background(p.card, in: .rect(cornerRadius: 16))
+                    .submitLabel(.done)
+                    .onSubmit { noteFocused = false }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                noteChips(p)
+            }
+            if editing != nil, let receipt {
+                ReceiptCard(data: receipt, onOpen: { viewingReceipt = true }, onReplace: { addReceipt(now: true) })
+                    .padding(.top, 6)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private func noteTile(_ p: Palette) -> some View {
+        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Button {
+            withAnimation(.easeOut(duration: 0.2)) { showNote.toggle() }
+            if showNote {
+                // Focus once the field exists, so typing can start right away.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(60))
+                    noteFocused = true
+                }
+            } else {
+                noteFocused = false
+            }
+        } label: {
+            Group {
+                if text.isEmpty {
+                    VStack(spacing: 4) {
+                        Image(systemName: "pencil").font(.system(size: 18, weight: .medium))
+                        Text("Note").font(.outfit(12, .medium))
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Note").font(.outfit(12, .semibold))
+                        Text(text).font(.outfit(12)).opacity(0.7).lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .modifier(ExtraTile(on: !text.isEmpty, p: p))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(text.isEmpty ? "Add note" : "Note: \(text)")
+    }
+
+    @ViewBuilder
+    private func receiptTile(_ p: Palette) -> some View {
+        if let receipt {
+            Button { viewingReceipt = true } label: {
+                HStack(spacing: 10) {
+                    ReceiptImage(data: receipt, maxPixels: 140)
+                        .frame(width: 34, height: 44)
+                        .clipShape(.rect(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Receipt").font(.outfit(12, .semibold))
+                        Text("Attached").font(.outfit(12)).opacity(0.7)
+                    }
+                }
+                .modifier(ExtraTile(on: true, p: p))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Receipt attached")
+            .transition(.opacity)
+        } else {
+            let label = VStack(spacing: 4) {
+                Image(systemName: "camera").font(.system(size: 18, weight: .medium))
+                Text("Receipt").font(.outfit(12, .medium))
+            }
+            .modifier(ExtraTile(on: false, p: p))
+            if Receipt.canTakePhoto {
+                Menu {
+                    Button("Take photo", systemImage: "camera") { shootingPhoto = true }
+                    Button("Choose photo", systemImage: "photo.on.rectangle") { choosingPhoto = true }
+                } label: { label }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add receipt photo")
+            } else {
+                Button { choosingPhoto = true } label: { label }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Add receipt photo")
+            }
+        }
+    }
+
+    /// Camera when there is one, else the photo library.
+    private func addReceipt(now: Bool = false) {
+        Task {
+            // From the viewer: let it finish closing before the next sheet opens.
+            if !now { try? await Task.sleep(for: .milliseconds(350)) }
+            if Receipt.canTakePhoto { shootingPhoto = true } else { choosingPhoto = true }
+        }
     }
 
     private func kindSwitch(_ p: Palette) -> some View {
@@ -593,9 +685,9 @@ struct EntryView: View {
             .map(\.key)
     }
 
-    /// Past notes as tap-to-fill chips: beside Add note, then under the note field once it is open.
+    /// Past notes as tap-to-fill chips under the note field.
     @ViewBuilder
-    private var noteChips: some View {
+    private func noteChips(_ p: Palette) -> some View {
         let list = noteSuggestions
         if !list.isEmpty {
             ScrollView(.horizontal) {
@@ -604,15 +696,13 @@ struct EntryView: View {
                         Button {
                             note = text
                             noteFocused = false
-                            if !showNote { withAnimation { showNote = true } }
                         } label: {
                             Text(text)
-                                .font(.outfit(12, .medium))
+                                .font(.outfit(13, .medium))
                                 .lineLimit(1)
-                                .foregroundStyle(.white.opacity(0.85))
-                                .padding(.horizontal, 12).frame(height: 28)
-                                .background(.white.opacity(0.08), in: .capsule)
-                                .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+                                .foregroundStyle(p.fg)
+                                .padding(.horizontal, 13).frame(height: 32)
+                                .background(p.chip, in: .capsule)
                         }
                         .buttonStyle(.plain)
                     }
@@ -701,7 +791,7 @@ struct EntryView: View {
     }
 
     private var fingerprint: String {
-        [String(describing: kind), String(isLoan), amountText, note, fromID.map { "\($0)" } ?? "", toID.map { "\($0)" } ?? "",
+        [String(describing: kind), String(isLoan), amountText, note, String(receipt?.count ?? -1), fromID.map { "\($0)" } ?? "", toID.map { "\($0)" } ?? "",
          String(date.timeIntervalSinceReferenceDate)].joined(separator: "|")
     }
 
@@ -709,7 +799,7 @@ struct EntryView: View {
     private var dirty: Bool {
         // After Save & new, a repeated entry is a fresh blank one too.
         if editing == nil && (template == nil || savedCount > 0) {
-            return !amountText.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return !amountText.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || receipt != nil
         }
         return baseline != nil && fingerprint != baseline
     }
@@ -724,6 +814,8 @@ struct EntryView: View {
         amountText = Self.sanitize(AmountText.editable(c))
         note = e.note
         showNote = !e.note.isEmpty
+        // A repeated entry is a new purchase: it doesn't take the old receipt.
+        receipt = e === editing ? e.receipt : nil
         fromID = e.from?.persistentModelID
         toID = e.to?.persistentModelID
         date = e.date
@@ -739,6 +831,7 @@ struct EntryView: View {
             editing.from = account(fromID)
             editing.to = account(toID)
             editing.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            if editing.receipt != receipt { editing.receipt = receipt }
             editing.isLoan = isLoan && loanOther != nil
             try? context.save()
             dismiss()
@@ -758,6 +851,7 @@ struct EntryView: View {
                           from: account(fromID), to: payee,
                           note: note.trimmingCharacters(in: .whitespacesAndNewlines))
         entry.isLoan = isLoan && loanOther != nil
+        entry.receipt = receipt
         context.insert(entry)
         try? context.save()
         if request != nil {
@@ -770,6 +864,7 @@ struct EntryView: View {
         amountText = ""
         note = ""
         showNote = false
+        receipt = nil
         if kind == .expense { toID = nil }
         if kind == .income { fromID = nil }
         amountFocused = true
@@ -783,4 +878,19 @@ struct EntryView: View {
 #Preview {
     EntryView()
         .modelContainer(for: [Person.self, Account.self, Entry.self], inMemory: true)
+}
+
+/// One of the equal tiles above Save: light card, or dark once it holds something.
+private struct ExtraTile: ViewModifier {
+    let on: Bool
+    let p: Palette
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(on ? p.bg : p.fg)
+            .frame(maxWidth: .infinity)
+            .frame(height: 64)
+            .background(on ? p.fg : p.card, in: .rect(cornerRadius: 16))
+            .contentShape(.rect(cornerRadius: 16))
+    }
 }
