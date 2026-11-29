@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// The things rarely touched: accounts, Home accounts, currency, budget, categories, privacy, people, CSV, backup and restore, and help.
+/// The things rarely touched: accounts, Home accounts, currency, budget, recurring entries, categories, privacy, people, CSV, backup and restore, and help.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -17,6 +17,8 @@ struct SettingsView: View {
     @AppStorage(AppLock.hideAmountsKey) private var hideAmounts = false
 
     @State private var showBudget = false
+    @State private var showRecurring = false
+    @Query private var recurring: [Recurring]
     @State private var showCurrency = false
     @State private var showAccounts = false
     @State private var addingPerson = false
@@ -65,6 +67,14 @@ struct SettingsView: View {
                         divider(p)
                         row("Monthly budget", "target",
                             sub: budget > 0 ? Money.peso(budget) + " a month" : "Not set", p) { showBudget = true }
+                    }
+
+                    group("Recurring", p) {
+                        let n = recurring.count
+                        row("Recurring entries", "repeat",
+                            sub: n == 0 ? "Salary, rent, subscriptions" : (n == 1 ? "1 set up" : "\(n) set up"), p) {
+                            showRecurring = true
+                        }
                     }
 
                     VStack(alignment: .leading, spacing: 8) {
@@ -179,6 +189,7 @@ struct SettingsView: View {
             Text("Backup: \(pendingRestore?.summary ?? ""). Everything in the app now is deleted first, on all devices using this iCloud account. Back up first if you might need it.")
         }
         .sheet(isPresented: $showBudget) { BudgetSheet() }
+        .sheet(isPresented: $showRecurring) { RecurringListView() }
         .sheet(isPresented: $showCurrency) { CurrencySheet() }
         .sheet(isPresented: $addingPerson) { PersonSheet() }
         .sheet(isPresented: $showHomeAccounts) { HomeAccountsSheet() }

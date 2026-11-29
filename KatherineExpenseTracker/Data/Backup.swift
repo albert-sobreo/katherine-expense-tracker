@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// A full backup in one JSON file: people, accounts (with balances, colors, owners, card details),
-/// entries (with notes and receipt photos), the monthly budget and the currency. Restoring replaces everything in the app with the file's contents.
+/// entries (with notes and receipt photos), recurring entries, categories, the monthly budget and the currency. Restoring replaces everything in the app with the file's contents.
 struct Backup: Codable {
     struct P: Codable {
         var id: String, name: String, isMe: Bool, sortOrder: Int, createdAt: Date
@@ -29,6 +29,12 @@ struct Backup: Codable {
     struct C: Codable {
         var key: String, name: String, symbol: String, colorHex: String, sortOrder: Int, createdAt: Date
     }
+    struct R: Codable {
+        var amountCentavos: Int, kindRaw: String, note: String, isLoan: Bool
+        var frequencyRaw: String, startDate: Date, handledCount: Int, isPaused: Bool, createdAt: Date
+        var fromID: String?, toID: String?
+        var autoLog: Bool?
+    }
 
     var app = "Katherine"
     var version = 1
@@ -39,6 +45,8 @@ struct Backup: Codable {
     var people: [P]
     var accounts: [A]
     var entries: [E]
+    /// Recurring entries. Missing in backups made before they existed, so optional.
+    var recurring: [R]? = nil
     /// Missing in backups made before categories; restoring one of those keeps the categories you have.
     var categories: [C]?
 
@@ -53,6 +61,7 @@ struct Backup: Codable {
         let people = (try? context.fetch(FetchDescriptor<Person>())) ?? []
         let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
         let entries = (try? context.fetch(FetchDescriptor<Entry>())) ?? []
+        let rules = (try? context.fetch(FetchDescriptor<Recurring>())) ?? []
         let categories = (try? context.fetch(FetchDescriptor<SpendCategory>())) ?? []
         var ids: [PersistentIdentifier: String] = [:]
         func id(_ m: some PersistentModel) -> String {
@@ -77,6 +86,12 @@ struct Backup: Codable {
                   createdAt: e.createdAt, isLoan: e.isLoan, fromID: e.from.map { id($0) }, toID: e.to.map { id($0) },
                   categoryKey: e.categoryKey, receipt: e.receipt)
             },
+            recurring: rules.map { r in
+                R(amountCentavos: r.amountCentavos, kindRaw: r.kindRaw, note: r.note, isLoan: r.isLoan,
+                  frequencyRaw: r.frequencyRaw, startDate: r.startDate, handledCount: r.handledCount,
+                  isPaused: r.isPaused, createdAt: r.createdAt,
+                  fromID: r.from.map { id($0) }, toID: r.to.map { id($0) }, autoLog: r.autoLog)
+            },
             categories: categories.map { c in
                 C(key: c.key, name: c.name, symbol: c.symbol, colorHex: c.colorHex, sortOrder: c.sortOrder, createdAt: c.createdAt)
             })
@@ -99,6 +114,7 @@ struct Backup: Codable {
 
     /// Deletes everything in the app, then loads the backup. The caller sets the budget.
     func restore(into context: ModelContext) {
+        for r in (try? context.fetch(FetchDescriptor<Recurring>())) ?? [] { context.delete(r) }
         for e in (try? context.fetch(FetchDescriptor<Entry>())) ?? [] { context.delete(e) }
         for a in (try? context.fetch(FetchDescriptor<Account>())) ?? [] { context.delete(a) }
         for p in (try? context.fetch(FetchDescriptor<Person>())) ?? [] { context.delete(p) }
@@ -143,6 +159,18 @@ struct Backup: Codable {
             entry.categoryKey = e.categoryKey ?? ""
             entry.receipt = e.receipt
             context.insert(entry)
+        }
+        for r in recurring ?? [] {
+            let rule = Recurring(amountCentavos: r.amountCentavos, kind: EntryKind(rawValue: r.kindRaw) ?? .expense,
+                                 frequency: RepeatFrequency(rawValue: r.frequencyRaw) ?? .monthly,
+                                 startDate: r.startDate, from: r.fromID.flatMap { accountByID[$0] },
+                                 to: r.toID.flatMap { accountByID[$0] }, note: r.note)
+            rule.isLoan = r.isLoan
+            rule.handledCount = r.handledCount
+            rule.isPaused = r.isPaused
+            rule.autoLog = r.autoLog ?? false
+            rule.createdAt = r.createdAt
+            context.insert(rule)
         }
         try? context.save()
         // A backup always has the user's own group, but make sure there's exactly one.

@@ -44,6 +44,13 @@ final class Account {
     @Relationship(deleteRule: .nullify, inverse: \Entry.to)
     var incoming: [Entry]? = []
 
+    /// Recurring entries that pay from or receive into this account. Deleting the account leaves them without it.
+    @Relationship(deleteRule: .nullify, inverse: \Recurring.from)
+    var recurringOut: [Recurring]? = []
+
+    @Relationship(deleteRule: .nullify, inverse: \Recurring.to)
+    var recurringIn: [Recurring]? = []
+
     var kind: AccountKind {
         get { AccountKind(rawValue: kindRaw) ?? .debit }
         set { kindRaw = newValue.rawValue }
