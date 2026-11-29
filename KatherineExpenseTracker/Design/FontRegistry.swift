@@ -1,7 +1,7 @@
 import Foundation
 import CoreText
 
-/// Registers the bundled Outfit and Barlow Condensed fonts at launch, so no Info.plist
+/// Registers the bundled Outfit, Barlow Condensed and Unbounded fonts at launch, so no Info.plist
 /// entry is needed. Both are under the SIL Open Font License (see Fonts/OFL-*.txt).
 enum FontRegistry {
     static func registerBundledFonts() {
