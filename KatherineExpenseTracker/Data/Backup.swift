@@ -24,6 +24,7 @@ struct Backup: Codable {
         var amountCentavos: Int, kindRaw: String, note: String, isLoan: Bool
         var frequencyRaw: String, startDate: Date, handledCount: Int, isPaused: Bool, createdAt: Date
         var fromID: String?, toID: String?
+        var autoLog: Bool?
     }
 
     var app = "Katherine"
@@ -73,7 +74,7 @@ struct Backup: Codable {
                 R(amountCentavos: r.amountCentavos, kindRaw: r.kindRaw, note: r.note, isLoan: r.isLoan,
                   frequencyRaw: r.frequencyRaw, startDate: r.startDate, handledCount: r.handledCount,
                   isPaused: r.isPaused, createdAt: r.createdAt,
-                  fromID: r.from.map { id($0) }, toID: r.to.map { id($0) })
+                  fromID: r.from.map { id($0) }, toID: r.to.map { id($0) }, autoLog: r.autoLog)
             })
     }
 
@@ -137,6 +138,7 @@ struct Backup: Codable {
             rule.isLoan = r.isLoan
             rule.handledCount = r.handledCount
             rule.isPaused = r.isPaused
+            rule.autoLog = r.autoLog ?? false
             rule.createdAt = r.createdAt
             context.insert(rule)
         }

@@ -5,6 +5,8 @@ import SwiftData
 enum RepeatFrequency: String, Codable, CaseIterable, Identifiable {
     case weekly
     case biweekly
+    /// Two dates a month, 15 days apart, like a salary on the 15th and 30th.
+    case twiceMonthly
     case monthly
     case yearly
 
@@ -14,6 +16,7 @@ enum RepeatFrequency: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .weekly: "Weekly"
         case .biweekly: "Every 2 weeks"
+        case .twiceMonthly: "Twice a month"
         case .monthly: "Monthly"
         case .yearly: "Yearly"
         }
@@ -22,18 +25,64 @@ enum RepeatFrequency: String, Codable, CaseIterable, Identifiable {
     /// The date `count` steps after `start`. Counting from the start, not from the last date,
     /// keeps a rule set on the 31st on the last day of shorter months and back on the 31st after.
     func date(_ count: Int, after start: Date, calendar: Calendar = .current) -> Date {
+        if self == .twiceMonthly { return Self.twiceMonthlyDate(count, after: start, calendar: calendar) }
         let value: (Calendar.Component, Int) = switch self {
         case .weekly: (.day, 7 * count)
         case .biweekly: (.day, 14 * count)
-        case .monthly: (.month, count)
+        case .twiceMonthly, .monthly: (.month, count)
         case .yearly: (.year, count)
         }
         return calendar.date(byAdding: value.0, value: value.1, to: start) ?? start
     }
+
+    /// The two days of the month a twice-a-month rule falls on, earlier first: the start's day
+    /// and the one 15 days from it, like 15 and 30, or 5 and 20.
+    static func twiceMonthlyDays(_ start: Date, calendar: Calendar = .current) -> (Int, Int) {
+        let day = calendar.component(.day, from: start)
+        return day <= 15 ? (day, day + 15) : (day - 15, day)
+    }
+
+    /// Alternates between the two days, month after month. A day past the month's end
+    /// (the 30th in February) falls on its last day.
+    private static func twiceMonthlyDate(_ count: Int, after start: Date, calendar: Calendar) -> Date {
+        let (early, late) = twiceMonthlyDays(start, calendar: calendar)
+        let startsLate = calendar.component(.day, from: start) == late && early != late
+        let k = count + (startsLate ? 1 : 0)
+        let firstOfMonth = calendar.date(from: calendar.dateComponents([.year, .month], from: start)) ?? start
+        guard let month = calendar.date(byAdding: .month, value: k / 2, to: firstOfMonth) else { return start }
+        let days = calendar.range(of: .day, in: .month, for: month)?.count ?? 28
+        let day = min(k % 2 == 0 ? early : late, days)
+        let time = calendar.dateComponents([.hour, .minute, .second], from: start)
+        var parts = calendar.dateComponents([.year, .month], from: month)
+        parts.day = day
+        parts.hour = time.hour
+        parts.minute = time.minute
+        parts.second = time.second
+        return calendar.date(from: parts) ?? start
+    }
+
+    /// Roughly how many times a month, to turn a rule into a monthly amount.
+    var perMonth: Double {
+        switch self {
+        case .weekly: 52.0 / 12
+        case .biweekly: 26.0 / 12
+        case .twiceMonthly: 2
+        case .monthly: 1
+        case .yearly: 1.0 / 12
+        }
+    }
+
+    /// The frequency as a row shows it, like "Monthly" or "Every 15th & 30th".
+    func describe(start: Date, calendar: Calendar = .current) -> String {
+        guard self == .twiceMonthly else { return label }
+        let (a, b) = Self.twiceMonthlyDays(start, calendar: calendar)
+        return "Every \(a.ordinal) & \(b.ordinal)"
+    }
 }
 
-/// An entry that repeats: salary, rent, a subscription. Nothing is saved on its own.
-/// When a date comes, it shows on Home as due, and you log it (as is, or after changing the amount) or skip it.
+/// An entry that repeats: salary, rent, a subscription.
+/// Ask first (the default) waits on Home under Coming up: you log it, as is or after changing the amount, or skip it.
+/// Auto logs itself on the day (HomeView runs `logAutoDue` when the app opens or comes back).
 ///
 /// Every property has a default and the relationships are optional, so it syncs through CloudKit.
 @Model
@@ -51,6 +100,8 @@ final class Recurring {
     var handledCount: Int = 0
     /// Paused rules never come due.
     var isPaused: Bool = false
+    /// Auto: logs itself on the day. Off (Ask first): waits on Home under Coming up until you log it.
+    var autoLog: Bool = false
     var createdAt: Date = Date()
 
     var from: Account?
@@ -112,12 +163,32 @@ final class Recurring {
         handledCount = 0
     }
 
-    /// The entry for the next due date, not yet inserted.
-    func makeEntry() -> Entry {
-        let e = Entry(amountCentavos: amountCentavos, kind: kind, date: nextDue, from: from, to: to, note: note)
+    /// The entry for the next date, not yet inserted. Logged early, it's dated today.
+    func makeEntry(now: Date = .now) -> Entry {
+        let e = Entry(amountCentavos: amountCentavos, kind: kind, date: min(nextDue, now), from: from, to: to, note: note)
         e.isLoan = isLoan
         return e
     }
+
+    /// The account the money leaves (or, for income, lands in), as Coming up shows it: "RCBC Card", "BDO •• 1234".
+    var mainAccountName: String {
+        guard let a = kind == .income ? to : from else { return "Deleted account" }
+        return a.last4.isEmpty ? a.name : "\(a.name) •• \(a.last4)"
+    }
+
+    /// Next dates of this rule that fall from `start` up to `end`.
+    func dates(from start: Date, to end: Date, calendar: Calendar = .current) -> [Date] {
+        var out: [Date] = []
+        var i = handledCount
+        while out.count < 70 {
+            let d = frequency.date(i, after: startDate, calendar: calendar)
+            if d > end { break }
+            if d >= start { out.append(d) }
+            i += 1
+        }
+        return out
+    }
+
 
     /// The name to show: who's paid or who paid, else the note.
     var title: String {
@@ -144,6 +215,35 @@ final class Recurring {
         }
     }
 
+    /// Logs every Auto rule's dates up to today, then saves. Nothing happens for Ask first rules.
+    /// A date that already has the same entry (logged on another device and synced) is just passed.
+    @MainActor
+    static func logAutoDue(in context: ModelContext, now: Date = .now) {
+        let rules = (try? context.fetch(FetchDescriptor<Recurring>())) ?? []
+        var changed = false
+        for r in rules where r.autoLog {
+            var guardCount = 0
+            while r.isDue(now: now), guardCount < 60 {
+                if !r.alreadyLogged(on: r.nextDue) { context.insert(r.makeEntry(now: now)) }
+                r.advance()
+                guardCount += 1
+                changed = true
+            }
+        }
+        if changed { try? context.save() }
+    }
+
+    /// An entry with this amount, type and accounts on that day exists already.
+    private func alreadyLogged(on day: Date, calendar: Calendar = .current) -> Bool {
+        let list = kind == .income ? (to?.incoming ?? []) : (from?.outgoing ?? [])
+        return list.contains { e in
+            e.amountCentavos == amountCentavos && e.kind == kind
+                && e.from?.persistentModelID == from?.persistentModelID
+                && e.to?.persistentModelID == to?.persistentModelID
+                && calendar.isDate(e.date, inSameDayAs: day)
+        }
+    }
+
     /// The account whose color the row shows, like Home's entry rows.
     var colorAccount: Account? {
         switch kind {
@@ -151,5 +251,14 @@ final class Recurring {
         case .income: from ?? to
         case .transfer: to
         }
+    }
+}
+
+private extension Int {
+    /// 1st, 2nd, 3rd, 15th, 30th.
+    var ordinal: String {
+        let tens = self % 100
+        let suffix = (11...13).contains(tens) ? "th" : (self % 10 == 1 ? "st" : self % 10 == 2 ? "nd" : self % 10 == 3 ? "rd" : "th")
+        return "\(self)\(suffix)"
     }
 }

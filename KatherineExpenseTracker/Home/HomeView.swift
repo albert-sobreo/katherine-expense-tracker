@@ -5,6 +5,8 @@ import SwiftData
 /// recent entries by day, and the floating New entry button.
 struct HomeView: View {
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var scenePhase
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Account.sortOrder) private var accounts: [Account]
     @Query(sort: \Entry.date, order: .reverse) private var entries: [Entry]
@@ -125,12 +127,10 @@ struct HomeView: View {
                     } else {
                         emptyCard(p)
                     }
+                    if hasMyAccount { ComingUpCard() }
                     if !balanceGroups.isEmpty { balances(p) }
                     if !loans.isEmpty { loansRow(p) }
-                    if hasMyAccount {
-                        DueRecurringCard()
-                        recent(p)
-                    }
+                    if hasMyAccount { recent(p) }
                 }
                 .padding(.bottom, 130)
             }
@@ -182,6 +182,11 @@ struct HomeView: View {
         .task(id: WidgetSnapshot.make(entries: entries, accounts: accounts, budget: budget)) {
             // Keep the Home Screen widget's numbers current.
             WidgetSnapshot.make(entries: entries, accounts: accounts, budget: budget).save()
+        }
+        // Auto recurring entries log themselves on their day: on open, and each time the app comes back.
+        .task { Recurring.logAutoDue(in: context) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { Recurring.logAutoDue(in: context) }
         }
         .onChange(of: month) { _, m in
             // The right side follows Home's month.
