@@ -19,16 +19,19 @@ nonisolated private struct Snapshot: Codable {
     var top: [Item]
     /// Monthly budget in centavos; nil or 0 when none is set.
     var budget: Int?
+    /// The app's currency sign, like "₱" or "$". Missing from snapshots saved before currencies existed (pesos).
+    var symbol: String?
 
     static let sample = Snapshot(month: .now, spent: 1_842_000, income: 2_500_000, net: 4_825_000, top: [
         Item(name: "Meralco", colorHex: "#F26522", amount: 214_000),
         Item(name: "SM Supermarket", colorHex: "#0067B1", amount: 162_000),
         Item(name: "Grab", colorHex: "#00B14F", amount: 98_500),
-    ], budget: 2_500_000)
+    ], budget: 2_500_000, symbol: Locale.current.currencySymbol)
 
     static func load() -> Snapshot? {
         guard let data = UserDefaults(suiteName: appGroupID)?.data(forKey: "widgetSnapshot") else { return nil }
         guard var snap = try? JSONDecoder().decode(Snapshot.self, from: data) else { return nil }
+        if snap.symbol == nil { snap.symbol = "₱" }
         // A new month started and the app hasn't been opened yet: this month has no spending so far.
         let cal = Calendar.current
         if !cal.isDate(snap.month, equalTo: .now, toGranularity: .month) {
@@ -87,10 +90,10 @@ private struct WidgetPalette {
     }
 }
 
-private func peso(_ centavos: Int) -> String {
+private func money(_ centavos: Int, _ symbol: String) -> String {
     let sign = centavos < 0 ? "−" : ""
-    let pesos = Double(abs(centavos)) / 100
-    return sign + "₱" + pesos.formatted(.number.grouping(.automatic).precision(.fractionLength(0)))
+    let units = Double(abs(centavos)) / 100
+    return sign + symbol + units.formatted(.number.grouping(.automatic).precision(.fractionLength(0)))
 }
 
 /// Numbers in a condensed face, close to the app's Barlow Condensed.
@@ -102,6 +105,8 @@ struct SpendWidgetView: View {
     let entry: SpendEntry
     @Environment(\.widgetFamily) private var family
     @Environment(\.colorScheme) private var scheme
+
+    private func peso(_ centavos: Int) -> String { money(centavos, entry.snapshot.symbol ?? "₱") }
 
     var body: some View {
         let p = WidgetPalette.of(scheme)

@@ -14,6 +14,8 @@ struct AccountTile: View {
     var isCredit = false
     /// Loans show "Owes you" / "You owe" / "Even" instead of the last 4.
     var loanStatus: String? = nil
+    /// Read by VoiceOver before the name for someone else's account ("Albert's BDO"). Not shown.
+    var owner: String? = nil
 
     var body: some View {
         let color = Color(hex: colorHex)
@@ -76,6 +78,28 @@ struct AccountTile: View {
         .scaleEffect(selected ? 1 : 0.95)
         .offset(y: selected ? -3 : 0)
         .animation(.easeOut(duration: 0.16), value: selected)
+        // A fixed 88 by 80 square: past this size the name and amount would no longer fit.
+        .dynamicTypeSize(...DynamicTypeSize.compactMaximum)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenLabel)
+    }
+
+    /// "Albert's BDO, credit card ending in 3456, owes 12,400 pesos".
+    private var spokenLabel: String {
+        var parts = [owner.map { "\($0)'s \(name)" } ?? name]
+        if let loanStatus {
+            parts.append("loan")
+            if let balance { parts.append("\(loanStatus.lowercased()) \(Money.spoken(abs(balance)))") }
+            return parts.joined(separator: ", ")
+        }
+        let card = isCredit ? "credit card" : nil
+        let digits = last4.isEmpty ? nil : "ending in \(last4)"
+        let kind = [card, digits].compactMap { $0 }.joined(separator: " ")
+        if !kind.isEmpty { parts.append(kind) }
+        if let balance {
+            parts.append(isCredit && balance < 0 ? "owes \(Money.spoken(-balance))" : "balance \(Money.spoken(balance))")
+        }
+        return parts.joined(separator: ", ")
     }
 }
 

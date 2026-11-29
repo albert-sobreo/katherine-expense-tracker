@@ -154,6 +154,7 @@ struct HomeView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut("n", modifiers: .command)
+            .accessibilityHint(recentTemplates.isEmpty ? "" : "Touch and hold to repeat a recent entry")
             .contextMenu {
                 // Long-press: repeat one of the latest entries with today's date.
                 if !recentTemplates.isEmpty {
@@ -281,8 +282,9 @@ struct HomeView: View {
             Text(isThisMonth ? "SPENT THIS MONTH" : "SPENT IN \(month.formatted(.dateTime.month(.wide)).uppercased())")
                 .font(.outfit(11, .semibold)).tracking(2)
                 .foregroundStyle(p.muted)
+                .accessibilityHidden(true)
             ZStack {
-                Text("₱")
+                Text(Money.symbol)
                     .font(.barlow(30, .medium))
                     .foregroundStyle(p.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -296,13 +298,16 @@ struct HomeView: View {
                     .padding(.horizontal, 34)
             }
             .frame(height: 84)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(isThisMonth ? "Spent this month" : "Spent in \(month.formatted(.dateTime.month(.wide)))")
+            .accessibilityValue(hideAmounts ? "Hidden" : Money.spoken(t.expense))
             budgetBar(spent: t.expense, p)
             HStack(spacing: 0) {
-                stat("Income", Money.peso(t.income), p, color: Color(hex: scheme == .dark ? "#34D399" : "#10B981"))
+                stat("Income", t.income, p, color: Color(hex: scheme == .dark ? "#34D399" : "#10B981"))
                 Rectangle().fill(p.line).frame(width: 1, height: 30)
-                stat("Expense", Money.peso(t.expense), p, color: Color(hex: scheme == .dark ? "#FB7185" : "#F43F5E"))
+                stat("Expense", t.expense, p, color: Color(hex: scheme == .dark ? "#FB7185" : "#F43F5E"))
                 Rectangle().fill(p.line).frame(width: 1, height: 30)
-                stat("Net balance", Money.peso(MonthTotals.netBalance(accounts)), p)
+                stat("Net balance", MonthTotals.netBalance(accounts), p)
             }
             .padding(.top, 12)
             .overlay(alignment: .top) { Rectangle().fill(p.line).frame(height: 1) }
@@ -359,6 +364,9 @@ struct HomeView: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(hideAmounts ? "Monthly budget" : "Monthly budget, \(Money.spoken(budget))")
+            .accessibilityValue(hideAmounts ? "Hidden" : over ? "\(Money.spoken(spent - budget)) over" : "\(Money.spoken(budget - spent)) left")
+            .accessibilityHint("Edit budget")
             .padding(.horizontal, 8)
             .padding(.top, 10)
             .padding(.bottom, 4)
@@ -376,12 +384,12 @@ struct HomeView: View {
         }
     }
 
-    private func stat(_ label: String, _ value: String, _ p: Palette, color: Color? = nil) -> some View {
+    private func stat(_ label: String, _ value: Int, _ p: Palette, color: Color? = nil) -> some View {
         VStack(spacing: 2) {
             Text(label.uppercased())
                 .font(.outfit(10, .semibold)).tracking(1.6)
                 .foregroundStyle(p.muted)
-            Text(value)
+            Text(Money.peso(value))
                 .privateAmount()
                 .font(.barlow(22))
                 .monospacedDigit()
@@ -390,7 +398,9 @@ struct HomeView: View {
                 .minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(label)
+        .accessibilityValue(hideAmounts ? "Hidden" : Money.spoken(value))
     }
 
     private func emptyCard(_ p: Palette) -> some View {

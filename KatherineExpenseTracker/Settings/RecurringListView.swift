@@ -211,8 +211,8 @@ struct RecurringEditSheet: View {
     @State private var confirmDelete = false
 
     private var centavos: Int? {
-        guard let d = Double(amountText.replacingOccurrences(of: ",", with: "")), d >= 0 else { return nil }
-        return Int((d * 100).rounded())
+        guard let c = AmountText.centavos(amountText), c >= 0 else { return nil }
+        return c
     }
 
     var body: some View {
@@ -246,7 +246,7 @@ struct RecurringEditSheet: View {
 
                     field("Amount", p) {
                         HStack(spacing: 6) {
-                            Text("₱").font(.barlow(22, .medium)).foregroundStyle(p.muted)
+                            Text(Money.symbol).font(.barlow(22, .medium)).foregroundStyle(p.muted)
                             TextField("0", text: $amountText)
                                 .font(.barlow(28))
                                 .monospacedDigit()
@@ -336,7 +336,7 @@ struct RecurringEditSheet: View {
         .background(p.bg)
         .onAppear {
             let c = rule.amountCentavos
-            amountText = EntryView.sanitize(c % 100 == 0 ? String(c / 100) : String(format: "%.2f", Double(c) / 100))
+            amountText = EntryView.sanitize(AmountText.editable(c))
             note = rule.note
             frequency = rule.frequency
             nextDate = rule.nextDue

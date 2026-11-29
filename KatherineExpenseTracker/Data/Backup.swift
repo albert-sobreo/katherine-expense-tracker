@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// A full backup in one JSON file: people, accounts (with balances, colors, owners, card details),
-/// entries (with notes and receipt photos), recurring entries, categories and the monthly budget. Restoring replaces everything in the app with the file's contents.
+/// entries (with notes and receipt photos), recurring entries, categories, the monthly budget and the currency. Restoring replaces everything in the app with the file's contents.
 struct Backup: Codable {
     struct P: Codable {
         var id: String, name: String, isMe: Bool, sortOrder: Int, createdAt: Date
@@ -40,6 +40,8 @@ struct Backup: Codable {
     var version = 1
     var exportedAt = Date()
     var budget: Int
+    /// Currency code, like "PHP". Missing from backups made before currencies existed.
+    var currency: String?
     var people: [P]
     var accounts: [A]
     var entries: [E]
@@ -70,6 +72,7 @@ struct Backup: Codable {
         }
         return Backup(
             budget: budget,
+            currency: Currency.current.code,
             people: people.map { P(id: id($0), name: $0.name, isMe: $0.isMe, sortOrder: $0.sortOrder, createdAt: $0.createdAt) },
             accounts: accounts.map { a in
                 A(id: id(a), name: a.name, last4: a.last4, colorHex: a.colorHex, kindRaw: a.kindRaw,

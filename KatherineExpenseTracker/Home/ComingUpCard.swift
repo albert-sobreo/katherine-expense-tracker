@@ -76,6 +76,7 @@ struct ComingUpCard: View {
                     }
                     Spacer(minLength: 6)
                     Text(Self.amount(r))
+                        .privateAmount()
                         .font(.barlow(19))
                         .monospacedDigit()
                         .lineLimit(1)
