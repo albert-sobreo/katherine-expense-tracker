@@ -43,11 +43,19 @@ struct BalanceTile: View {
         .shadow(color: .black.opacity(Color.isLight(hex: account.colorHex) ? 0 : 0.22), radius: 1, y: 1)
         .frame(width: 88, height: 80)
         .scaleEffect(0.95)
+        .dynamicTypeSize(...DynamicTypeSize.compactMaximum)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(account.isLoan
-            ? "\(account.name) loan, \(account.loanStatus.lowercased()) \(Money.number(abs(account.balanceCentavos))) pesos"
-            : account.kind == .credit
-            ? "\(account.name), owes \(Money.number(-account.balanceCentavos)) pesos"
-            : "\(account.name), balance \(Money.number(account.balanceCentavos)) pesos")
+        .accessibilityLabel(spokenLabel)
+    }
+
+    /// "BPI, credit card ending in 3456, owes 12,400 pesos".
+    private var spokenLabel: String {
+        let a = account, b = a.balanceCentavos
+        if a.isLoan { return "\(a.name) loan, \(a.loanStatus.lowercased()) \(Money.spoken(abs(b)))" }
+        let credit = a.kind == .credit
+        let kind = [credit ? "credit card" : nil, a.last4.isEmpty ? nil : "ending in \(a.last4)"]
+            .compactMap { $0 }.joined(separator: " ")
+        let amount = credit && b < 0 ? "owes \(Money.spoken(-b))" : "balance \(Money.spoken(b))"
+        return ([a.name, kind.isEmpty ? nil : kind, amount] as [String?]).compactMap { $0 }.joined(separator: ", ")
     }
 }
