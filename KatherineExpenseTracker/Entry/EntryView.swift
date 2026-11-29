@@ -12,6 +12,8 @@ struct EntryView: View {
     var preselect: Account? = nil
     /// Opened from another app's link (DueDay after a bill is paid): an expense filled in, ready to save.
     var request: LogRequest? = nil
+    /// A recurring entry that's due: filled in with its next date. Saving logs it and moves the rule on.
+    var recurring: Recurring? = nil
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -48,6 +50,11 @@ struct EntryView: View {
     /// Width of the typed amount at full size, and the width the field has. Used to shrink the amount to fit.
     @State private var amountNaturalWidth: CGFloat = 0
     @State private var amountFieldWidth: CGFloat = 0
+    /// New entries only: also set this up to come due again. Nil logs it once.
+    @State private var repeatFrequency: RepeatFrequency?
+
+    /// Repeat shows for a brand-new entry, not when editing, logging a due one, or filling from a link.
+    private var canRepeat: Bool { editing == nil && request == nil && recurring == nil }
 
     private static let amountMaxSize: CGFloat = 100
     private static let amountMinSize: CGFloat = 40
@@ -129,6 +136,7 @@ struct EntryView: View {
                     }
                     if let name = newPayeeName, kind == .expense, toID == nil { newPayeeHint(name, p) }
                     if let person = loanOther?.owner { loanToggle(person, p).id("loanToggle") }
+                    if canRepeat { repeatCard(p) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -156,7 +164,8 @@ struct EntryView: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Close")
-                PrimaryButton(title: editing == nil && request == nil ? "Save & new" : "Save", enabled: canSave, action: save)
+                PrimaryButton(title: recurring != nil ? "Log" : (editing == nil && request == nil ? "Save & new" : "Save"),
+                              enabled: canSave, action: save)
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -185,6 +194,9 @@ struct EntryView: View {
                 amountFocused = true
             } else if let request {
                 fill(from: request)
+            } else if let recurring {
+                load(recurring)
+                amountFocused = true
             } else {
                 applyDefaults()
                 if let preselect { pick(preselect) }
@@ -225,7 +237,7 @@ struct EntryView: View {
 
     private func header(_ p: Palette) -> some View {
         HStack {
-            Text(editing == nil ? "New entry" : "Edit entry").font(.outfit(17, .bold))
+            Text(editing != nil ? "Edit entry" : (recurring != nil ? "Log recurring" : "New entry")).font(.outfit(17, .bold))
             Spacer()
             if editing != nil {
                 Button { confirmDelete = true } label: {
@@ -468,6 +480,45 @@ struct EntryView: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    /// Repeat: Never or how often. Saving then sets it up to come due on Home, where each one is confirmed.
+    private func repeatCard(_ p: Palette) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionLabel("Repeat").padding(.horizontal, 4)
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    repeatChip("Never", on: repeatFrequency == nil, p) { repeatFrequency = nil }
+                    ForEach(RepeatFrequency.allCases) { f in
+                        repeatChip(f.label, on: repeatFrequency == f, p) { repeatFrequency = f }
+                    }
+                }
+                .padding(.horizontal, 1)
+            }
+            .scrollIndicators(.hidden)
+            if let f = repeatFrequency {
+                let next = f.date(1, after: date)
+                Text("Next on \(next.formatted(.dateTime.month(.abbreviated).day().year())). It shows on Home to confirm, nothing is saved on its own.")
+                    .font(.outfit(12))
+                    .foregroundStyle(p.muted)
+                    .padding(.horizontal, 4)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.15), value: repeatFrequency)
+    }
+
+    private func repeatChip(_ title: String, on: Bool, _ p: Palette, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.outfit(14, .semibold)).lineLimit(1)
+                .padding(.horizontal, 16)
+                .frame(height: 42)
+                .foregroundStyle(on ? p.bg : p.fg)
+                .background(on ? p.fg : p.card, in: .rect(cornerRadius: 14))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
     // MARK: Logic
 
     /// Keeps digits, one dot, and at most two decimals, with commas every three digits: "12,500.75".
@@ -699,10 +750,10 @@ struct EntryView: View {
          String(date.timeIntervalSinceReferenceDate)].joined(separator: "|")
     }
 
-    /// A new entry counts as changed once an amount or note is typed; an edited or repeated one once anything differs.
+    /// A new entry counts as changed once an amount or note is typed; an edited, repeated or recurring one once anything differs.
     private var dirty: Bool {
         // After Save & new, a repeated entry is a fresh blank one too.
-        if editing == nil && (template == nil || savedCount > 0) {
+        if editing == nil && recurring == nil && (template == nil || savedCount > 0) {
             return !amountText.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         return baseline != nil && fingerprint != baseline
@@ -710,18 +761,27 @@ struct EntryView: View {
 
     /// Fills the screen from the entry being edited.
     private func load(_ e: Entry) {
-        if e.kind != kind {
+        fillFields(kind: e.kind, centavos: e.amountCentavos, note: e.note, from: e.from, to: e.to, date: e.date, isLoan: e.isLoan)
+    }
+
+    /// Fills the screen from a due recurring entry, dated its next due date.
+    private func load(_ r: Recurring) {
+        fillFields(kind: r.kind, centavos: r.amountCentavos, note: r.note, from: r.from, to: r.to, date: r.nextDue, isLoan: r.isLoan)
+    }
+
+    private func fillFields(kind k: EntryKind, centavos c: Int, note n: String, from: Account?, to: Account?,
+                            date d: Date, isLoan loan: Bool) {
+        if k != kind {
             skipDefaults = true
-            kind = e.kind
+            kind = k
         }
-        let c = e.amountCentavos
         amountText = Self.sanitize(c % 100 == 0 ? String(c / 100) : String(format: "%.2f", Double(c) / 100))
-        note = e.note
-        showNote = !e.note.isEmpty
-        fromID = e.from?.persistentModelID
-        toID = e.to?.persistentModelID
-        date = e.date
-        isLoan = e.isLoan
+        note = n
+        showNote = !n.isEmpty
+        fromID = from?.persistentModelID
+        toID = to?.persistentModelID
+        date = d
+        isLoan = loan
     }
 
     private func save() {
@@ -753,15 +813,31 @@ struct EntryView: View {
                           note: note.trimmingCharacters(in: .whitespacesAndNewlines))
         entry.isLoan = isLoan && loanOther != nil
         context.insert(entry)
+        if let recurring {
+            // A due one is logged: the rule moves on to its next date.
+            recurring.advance()
+        }
+        var repeats: RepeatFrequency?
+        if canRepeat, let f = repeatFrequency {
+            // This entry is the first date; the rule starts due on the one after.
+            let rule = Recurring(amountCentavos: amount, kind: kind, frequency: f, startDate: date,
+                                 from: entry.from, to: entry.to, note: entry.note)
+            rule.isLoan = entry.isLoan
+            rule.handledCount = 1
+            context.insert(rule)
+            repeats = f
+        }
         try? context.save()
-        if request != nil {
-            // A one-off from another app: done, back to where you were.
+        if request != nil || recurring != nil {
+            // A one-off from another app, or a due recurring entry: done, back to where you were.
             dismiss()
             return
         }
 
         let peso = (Double(amount) / 100).formatted(.number.precision(.fractionLength(2)))
-        withAnimation(.spring(response: 0.35)) { toast = "Saved ₱\(peso) · ready for the next one" }
+        let repeatNote = repeats.map { " · repeats \($0.label.lowercased())" } ?? " · ready for the next one"
+        withAnimation(.spring(response: 0.35)) { toast = "Saved ₱\(peso)\(repeatNote)" }
+        repeatFrequency = nil
         amountText = ""
         note = ""
         showNote = false

@@ -127,7 +127,10 @@ struct HomeView: View {
                     }
                     if !balanceGroups.isEmpty { balances(p) }
                     if !loans.isEmpty { loansRow(p) }
-                    if hasMyAccount { recent(p) }
+                    if hasMyAccount {
+                        DueRecurringCard()
+                        recent(p)
+                    }
                 }
                 .padding(.bottom, 130)
             }

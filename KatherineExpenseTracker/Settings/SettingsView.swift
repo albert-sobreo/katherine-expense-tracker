@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// The things rarely touched: accounts, Home accounts, budget, people, CSV, and backup and restore.
+/// The things rarely touched: accounts, Home accounts, budget, recurring entries, people, CSV, and backup and restore.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -12,6 +12,8 @@ struct SettingsView: View {
     @AppStorage(Budget.key) private var budget = 0
 
     @State private var showBudget = false
+    @State private var showRecurring = false
+    @Query private var recurring: [Recurring]
     @State private var showAccounts = false
     @State private var addingPerson = false
     @State private var showHomeAccounts = false
@@ -53,6 +55,14 @@ struct SettingsView: View {
                     group("Budget", p) {
                         row("Monthly budget", "target",
                             sub: budget > 0 ? Money.peso(budget) + " a month" : "Not set", p) { showBudget = true }
+                    }
+
+                    group("Recurring", p) {
+                        let n = recurring.count
+                        row("Recurring entries", "repeat",
+                            sub: n == 0 ? "Salary, rent, subscriptions" : (n == 1 ? "1 set up" : "\(n) set up"), p) {
+                            showRecurring = true
+                        }
                     }
 
                     group("People", p) {
@@ -134,6 +144,7 @@ struct SettingsView: View {
             Text("Backup: \(pendingRestore?.summary ?? ""). Everything in the app now is deleted first, on all devices using this iCloud account. Back up first if you might need it.")
         }
         .sheet(isPresented: $showBudget) { BudgetSheet() }
+        .sheet(isPresented: $showRecurring) { RecurringListView() }
         .sheet(isPresented: $addingPerson) { PersonSheet() }
         .sheet(isPresented: $showHomeAccounts) { HomeAccountsSheet() }
         .sheet(isPresented: $showAccounts) {
