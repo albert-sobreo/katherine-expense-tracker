@@ -24,6 +24,8 @@ final class Entry {
     var isLoan: Bool = false
     /// Expenses only: the SpendCategory key of what it was for. Empty means none picked.
     var categoryKey: String = ""
+    /// Optional photo of the receipt, as a shrunk JPEG. Stored outside the database file and synced by iCloud as an asset.
+    @Attribute(.externalStorage) var receipt: Data?
     var createdAt: Date = Date()
 
     var from: Account?
