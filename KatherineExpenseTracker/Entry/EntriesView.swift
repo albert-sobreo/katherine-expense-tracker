@@ -26,6 +26,9 @@ struct EntriesView: View {
     @State private var appliedQuery = ""
     /// Month view only: show just one account's rows.
     @State private var accountFilter: Account?
+    /// Dates shown. `.month` is the screen's month, except that a search looks across all months.
+    @State private var range: EntryRange = .month
+    @State private var showFilters = false
     /// Account view only: the month shown. Nil shows all time.
     @State private var pickedMonth: Date? = EntriesView.startOfMonth(.now)
     @State private var showMonthSheet = false
@@ -49,28 +52,56 @@ struct EntriesView: View {
         Calendar.current.dateInterval(of: .month, for: date)?.start ?? date
     }
 
-    /// The month the rows are limited to, if any.
+    /// The month the screen is set to, if any.
     private var activeMonth: Date? { account != nil ? pickedMonth : month }
+
+    private var searching: Bool { !appliedQuery.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// The dates the rows are limited to, end excluded. Nil is all time.
+    private var bounds: DateInterval? {
+        let cal = Calendar.current
+        switch range {
+        case let .custom(from, to):
+            let start = cal.startOfDay(for: from)
+            let end = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: to)) ?? to
+            return DateInterval(start: start, end: max(start, end))
+        case .allTime:
+            return nil
+        case .month:
+            // A search looks across all months, so an old entry can be found from any month.
+            if searching { return nil }
+            return activeMonth.flatMap { cal.dateInterval(of: .month, for: $0) }
+        }
+    }
+
+    /// True when the rows all fall in one month, so the date column shows weekdays instead of months.
+    private var withinOneMonth: Bool {
+        guard let b = bounds else { return false }
+        return Calendar.current.isDate(b.start, equalTo: b.end.addingTimeInterval(-1), toGranularity: .month)
+    }
+
+    private var showsChips: Bool {
+        range != .month || accountFilter != nil || (searching && activeMonth != nil)
+    }
+
+    /// Filters set from the filter sheet (the type switch and search are counted apart).
+    private var activeFilterCount: Int {
+        (range != .month ? 1 : 0) + (accountFilter != nil ? 1 : 0)
+    }
 
     private let dateWidth: CGFloat = 64
     private let amountWidth: CGFloat = 96
     private let rowHeight: CGFloat = 54
 
     private var rows: [Entry] {
-        let cal = Calendar.current
         let id = account?.persistentModelID
-        let q = appliedQuery.trimmingCharacters(in: .whitespaces)
+        let b = bounds
         return entries.filter { e in
-            if let m = activeMonth, !cal.isDate(e.date, equalTo: m, toGranularity: .month) { return false }
+            if let b, e.date < b.start || e.date >= b.end { return false }
             if let id, e.from?.persistentModelID != id, e.to?.persistentModelID != id { return false }
             if let f = accountFilter?.persistentModelID, e.from?.persistentModelID != f, e.to?.persistentModelID != f { return false }
             if filter != nil && e.kind != filter { return false }
-            if !q.isEmpty {
-                let t = EntriesView.text(for: e)
-                let hay = [t.item, t.sub, e.note, Money.number(e.amountCentavos)]
-                if !hay.contains(where: { $0.localizedCaseInsensitiveContains(q) }) { return false }
-            }
-            return true
+            return EntriesView.matches(e, query: appliedQuery)
         }
     }
 
@@ -106,6 +137,7 @@ struct EntriesView: View {
             if account != nil { monthPicker(p) }
             filterSwitch(p)
             searchRow(p)
+            if showsChips { filterChips(p) }
             summary(p)
             sheet(p)
         }
@@ -120,6 +152,7 @@ struct EntriesView: View {
         .sheet(isPresented: $showMonthSheet) {
             MonthPickerSheet(selection: $pickedMonth, entryDates: accountEntryDates, allowsAllTime: true)
         }
+        .sheet(isPresented: $showFilters) { filterSheet }
         .onChange(of: editingAccount) { _, new in
             // Deleting the account from its edit form closes this screen too.
             if new == nil, let account, account.modelContext == nil || account.isDeleted { dismiss() }
@@ -129,7 +162,10 @@ struct EntriesView: View {
         #else
         .sheet(item: $editing) { EntryView(editing: $0).frame(minWidth: 420, minHeight: 760) }
         .sheet(isPresented: $showNew) { EntryView(preselect: account).frame(minWidth: 420, minHeight: 760) }
+        .sheet(isPresented: $showFilters) { filterSheet.frame(minWidth: 420, minHeight: 640) }
         #endif
+        // Picking a month from the account's month picker goes back to month view.
+        .onChange(of: pickedMonth) { _, _ in if range != .month { range = .month } }
     }
 
     // MARK: Top
@@ -195,7 +231,37 @@ struct EntriesView: View {
         let thisMonth = EntriesView.startOfMonth(.now)
         let current = pickedMonth ?? thisMonth
         let atLatest = pickedMonth.map { cal.isDate($0, equalTo: thisMonth, toGranularity: .month) } ?? true
-        return HStack {
+        if case let .custom(from, to) = range {
+            return AnyView(Button { showFilters = true } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "calendar").font(.system(size: 13, weight: .semibold)).foregroundStyle(p.muted)
+                    Text(EntriesView.rangeLabel(from: from, to: to)).font(.outfit(15, .semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(p.muted)
+                }
+                .frame(maxWidth: .infinity).frame(height: 40)
+                .background(p.card, in: .rect(cornerRadius: 14))
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dates: \(EntriesView.rangeLabel(from: from, to: to))"))
+        }
+        if range == .allTime {
+            return AnyView(Button { showMonthSheet = true } label: {
+                HStack(spacing: 6) {
+                    Text("All time").font(.outfit(15, .semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(p.muted)
+                }
+                .frame(maxWidth: .infinity).frame(height: 40)
+                .background(p.card, in: .rect(cornerRadius: 14))
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain))
+        }
+        return AnyView(HStack {
             Button {
                 pickedMonth = cal.date(byAdding: .month, value: -1, to: current)
             } label: {
@@ -239,7 +305,7 @@ struct EntriesView: View {
             .accessibilityLabel("Next month")
         }
         .frame(height: 40)
-        .background(p.card, in: .rect(cornerRadius: 14))
+        .background(p.card, in: .rect(cornerRadius: 14)))
     }
 
     private func filterSwitch(_ p: Palette) -> some View {
@@ -263,7 +329,7 @@ struct EntriesView: View {
         .background(p.chip, in: .rect(cornerRadius: 14))
     }
 
-    /// Search by item, account, note or amount; in the month view, also narrow to one account.
+    /// Search by payee, account, note or amount (across all months), and a button for the filter sheet.
     private func searchRow(_ p: Palette) -> some View {
         HStack(spacing: 8) {
             HStack(spacing: 8) {
@@ -292,33 +358,85 @@ struct EntriesView: View {
                 appliedQuery = query
             }
 
-            if account == nil {
-                Menu {
-                    Button("All accounts") { accountFilter = nil }
-                    ForEach(allAccounts) { a in
-                        Button(EntriesView.describe(a)) { accountFilter = a }
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        if let a = accountFilter {
-                            RoundedRectangle(cornerRadius: 3).fill(Color(hex: a.colorHex)).frame(width: 10, height: 10)
-                            Text(a.name).font(.outfit(13, .semibold)).lineLimit(1)
-                        } else {
-                            Image(systemName: "line.3.horizontal.decrease")
-                                .font(.system(size: 13, weight: .semibold))
-                            Text("Account").font(.outfit(13, .semibold))
+            Button { showFilters = true } label: {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(activeFilterCount > 0 ? p.bg : p.fg)
+                    .frame(width: 40, height: 40)
+                    .background(activeFilterCount > 0 ? p.fg : p.card, in: .rect(cornerRadius: 12))
+                    .overlay(alignment: .topTrailing) {
+                        if activeFilterCount > 0 {
+                            Text("\(activeFilterCount)")
+                                .font(.barlow(12, .bold))
+                                .foregroundStyle(p.fg)
+                                .frame(width: 17, height: 17)
+                                .background(p.card, in: .circle)
+                                .overlay(Circle().strokeBorder(p.fg, lineWidth: 1.5))
+                                .offset(x: 5, y: -5)
                         }
                     }
-                    .foregroundStyle(accountFilter == nil ? p.muted : p.fg)
-                    .padding(.horizontal, 12)
-                    .frame(height: 40)
-                    .frame(maxWidth: 140)
-                    .background(p.card, in: .rect(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(activeFilterCount > 0 ? "Filters, \(activeFilterCount) on" : "Filters")
+        }
+    }
+
+    private var filterSheet: some View {
+        EntryFilterSheet(range: $range, account: $accountFilter,
+                         month: activeMonth ?? (account != nil ? EntriesView.startOfMonth(.now) : nil),
+                         showsAccounts: account == nil)
+    }
+
+    /// The filters in effect, each with an x to remove it. A search on the month shows that it covers all months.
+    private func filterChips(_ p: Palette) -> some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                switch range {
+                case .month:
+                    if searching && activeMonth != nil {
+                        chip(icon: "calendar", text: "All months", p: p, onRemove: nil)
+                    }
+                case .allTime:
+                    chip(icon: "calendar", text: "All time", p: p) { range = .month }
+                case let .custom(from, to):
+                    chip(icon: "calendar", text: EntriesView.rangeLabel(from: from, to: to), p: p) { range = .month }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(accountFilter.map { "Account: \($0.name)" } ?? "Filter by account")
+                if let a = accountFilter {
+                    chip(color: a.colorHex, text: EntriesView.describe(a), p: p) { accountFilter = nil }
+                }
             }
         }
+        .scrollIndicators(.hidden)
+        .frame(height: 30)
+    }
+
+    private func chip(icon: String? = nil, color: String? = nil, text: String, p: Palette,
+                      onRemove: (() -> Void)?) -> some View {
+        HStack(spacing: 6) {
+            if let color {
+                RoundedRectangle(cornerRadius: 3).fill(Color(hex: color)).frame(width: 10, height: 10)
+            } else if let icon {
+                Image(systemName: icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(p.muted)
+            }
+            Text(text).font(.outfit(12, .semibold)).lineLimit(1)
+            if let onRemove {
+                Button {
+                    withAnimation(.easeOut(duration: 0.15)) { onRemove() }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(p.muted)
+                        .frame(width: 18, height: 18)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(text)")
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, onRemove == nil ? 10 : 4)
+        .frame(height: 28)
+        .background(p.card, in: .capsule)
     }
 
     private func summary(_ p: Palette) -> some View {
@@ -453,7 +571,7 @@ struct EntriesView: View {
             VStack(alignment: .leading, spacing: 2) {
                 if firstOfDay {
                     Text(e.date.formatted(.dateTime.day())).font(.barlow(18)).monospacedDigit()
-                    Text((activeMonth == nil ? e.date.formatted(.dateTime.month(.abbreviated)) : e.date.formatted(.dateTime.weekday(.abbreviated))).uppercased())
+                    Text((!withinOneMonth ? e.date.formatted(.dateTime.month(.abbreviated)) : e.date.formatted(.dateTime.weekday(.abbreviated))).uppercased())
                         .font(.outfit(10, .semibold)).tracking(0.8).foregroundStyle(p.muted)
                 }
             }
@@ -543,7 +661,7 @@ struct EntriesView: View {
 
     /// Shown in the sheet when there are no rows: why, and what to do.
     private func emptyHint(_ p: Palette) -> some View {
-        let searching = !appliedQuery.isEmpty || accountFilter != nil || filter != nil
+        let searching = self.searching || accountFilter != nil || filter != nil || range != .month
         return VStack(spacing: 6) {
             Image(systemName: searching ? "magnifyingglass" : "tablecells")
                 .font(.system(size: 22, weight: .medium))
