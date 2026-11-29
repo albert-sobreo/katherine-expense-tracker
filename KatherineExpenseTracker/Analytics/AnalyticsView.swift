@@ -1,9 +1,10 @@
 import SwiftUI
 import SwiftData
+import Accessibility
 
 /// Analytics for Kath's own money (other people's accounts are not counted):
 /// Week / Month / Year switch, spending bars for the period, Income vs spent by month,
-/// and simple "Where it went" (by category or payee) / "Paid from" tables.
+/// and simple "Where it went" (by category or payee) / "Paid from" / "Where it came from" (income) tables.
 struct AnalyticsView: View {
     @State var month: Date
 
@@ -140,6 +141,7 @@ struct AnalyticsView: View {
                 sixMonthCard(p)
                 reportCard("Where it went", rows: whereBy == .category ? byCategory : byPayee, p: p, by: $whereBy)
                 reportCard("Paid from", rows: paidFrom, p: p)
+                reportCard("Where it came from", rows: incomeByCategory, p: p, emptyText: "No income in this")
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -328,9 +330,18 @@ struct AnalyticsView: View {
                                 .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(bucketName(b) + ", " + Money.peso(b.value))
+                        .accessibilityLabel(bucketName(b))
+                        .accessibilityValue(b.future ? "Not yet" : Money.spoken(b.value))
+                        .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Spending chart")
+                // Audio Graphs: VoiceOver can play the bars as tones and describe the trend.
+                .accessibilityChartDescriptor(SpendingChartDescriptor(
+                    title: period == .year ? "Spending by month" : "Spending by day",
+                    xTitle: period == .year ? "Month" : "Day",
+                    points: items.filter { !$0.future }.map { (bucketName($0), Double($0.value) / 100) }))
                 if average > 0 {
                     let y = chartHeight * CGFloat(average) / CGFloat(maxValue)
                     ZStack(alignment: .trailing) {
@@ -435,7 +446,8 @@ struct AnalyticsView: View {
                         .contentShape(.rect)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(m.formatted(.dateTime.month(.wide))): income \(Money.peso(income)), spent \(Money.peso(spent))")
+                    .accessibilityLabel(m.formatted(.dateTime.month(.wide).year()))
+                    .accessibilityValue("Income \(Money.spoken(income)), spent \(Money.spoken(spent)), saved \(Money.spoken(saved))")
                     .accessibilityAddTraits(on ? .isSelected : [])
                     .id(m)
                 }
@@ -483,9 +495,16 @@ struct AnalyticsView: View {
 
     /// The period's spending grouped by category: the entry's own, else its payee's usual one.
     private var byCategory: [ReportRow] {
-        let byKey = Dictionary(categories.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-        return group(inPeriod(myExpenses)) { e in
-            guard let key = e.effectiveCategoryKey, let c = byKey[key] else { return (Categories.noneName, Categories.noneHex) }
+        group(inPeriod(myExpenses)) { e in
+            guard let c = e.category(in: categories) else { return (Categories.noneName, Categories.noneHex) }
+            return (c.name, c.colorHex)
+        }
+    }
+
+    /// The period's income grouped by income category (Salary, Remittance…).
+    private var incomeByCategory: [ReportRow] {
+        group(inPeriod(myIncome)) { e in
+            guard let c = e.category(in: categories) else { return (Categories.noneName, Categories.noneHex) }
             return (c.name, c.colorHex)
         }
     }
@@ -516,7 +535,7 @@ struct AnalyticsView: View {
     }
 
     private func reportCard(_ title: String, rows: [ReportRow], p: Palette,
-                            by: Binding<WhereBy>? = nil) -> some View {
+                            by: Binding<WhereBy>? = nil, emptyText: String = "No spending in this") -> some View {
         let total = rows.reduce(0) { $0 + $1.amount }
         let sep = scheme == .dark ? p.chip : p.bg
         return VStack(alignment: .leading, spacing: 6) {
@@ -534,9 +553,10 @@ struct AnalyticsView: View {
             }
             .font(.outfit(10, .semibold)).tracking(1.4).foregroundStyle(p.muted)
             .padding(.bottom, 6)
+            .accessibilityHidden(true)
 
             if rows.isEmpty {
-                Text("No spending in this \(period.rawValue.lowercased()).")
+                Text("\(emptyText) \(period.rawValue.lowercased()).")
                     .font(.outfit(14)).foregroundStyle(p.muted)
                     .padding(.vertical, 11)
                     .overlay(alignment: .top) { Rectangle().fill(sep).frame(height: 1) }
@@ -558,7 +578,9 @@ struct AnalyticsView: View {
                 }
                 .padding(.vertical, 11)
                 .overlay(alignment: .top) { Rectangle().fill(sep).frame(height: 1) }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(r.name)
+                .accessibilityValue("\(Money.spoken(r.amount)), \(Int((Double(r.amount) / Double(max(total, 1)) * 100).rounded())) percent")
             }
             HStack {
                 Text("TOTAL").font(.outfit(11, .semibold)).tracking(1.6)
@@ -567,6 +589,9 @@ struct AnalyticsView: View {
             }
             .padding(.vertical, 11)
             .overlay(alignment: .top) { Rectangle().fill(p.fg).frame(height: 1.5) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Total")
+            .accessibilityValue(Money.spoken(total))
         }
         .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 8)
         .background(p.card, in: .rect(cornerRadius: 22))
@@ -618,4 +643,23 @@ private struct Line: Shape {
 #Preview {
     AnalyticsView(month: .now)
         .modelContainer(for: [Person.self, Account.self, Entry.self, SpendCategory.self], inMemory: true)
+}
+
+/// The spending bars as an Audio Graph, so VoiceOver can play and summarize them.
+private struct SpendingChartDescriptor: AXChartDescriptorRepresentable {
+    let title: String
+    let xTitle: String
+    /// Bar name and pesos spent, in order.
+    let points: [(String, Double)]
+
+    func makeChartDescriptor() -> AXChartDescriptor {
+        let top = max(points.map { $0.1 }.max() ?? 0, 1)
+        let x = AXCategoricalDataAxisDescriptor(title: xTitle, categoryOrder: points.map { $0.0 })
+        let y = AXNumericDataAxisDescriptor(title: "Spent", range: 0...top, gridlinePositions: []) {
+            Money.spoken(Int(($0 * 100).rounded()))
+        }
+        let series = AXDataSeriesDescriptor(name: "Spent", isContinuous: false,
+                                            dataPoints: points.map { AXDataPoint(x: $0.0, y: $0.1) })
+        return AXChartDescriptor(title: title, summary: nil, xAxis: x, yAxis: y, additionalAxes: [], series: [series])
+    }
 }

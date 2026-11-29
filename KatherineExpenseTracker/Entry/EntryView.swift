@@ -12,6 +12,10 @@ struct EntryView: View {
     var preselect: Account? = nil
     /// Opened from another app's link (DueDay after a bill is paid): an expense filled in, ready to save.
     var request: LogRequest? = nil
+    /// A recurring entry that's due: filled in with its next date. Saving logs it and moves the rule on.
+    var recurring: Recurring? = nil
+    /// Opened from Add recurring: starts with Repeat set to this.
+    var startRepeating: RepeatFrequency? = nil
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -19,7 +23,7 @@ struct EntryView: View {
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Account.sortOrder) private var accounts: [Account]
     @Query(sort: \Entry.date, order: .reverse) private var pastEntries: [Entry]
-    @Query(sort: \SpendCategory.sortOrder) private var categories: [SpendCategory]
+    @Query(sort: \SpendCategory.sortOrder) private var allCategories: [SpendCategory]
 
     @State private var kind: EntryKind = .expense
     @State private var amountText = ""
@@ -60,6 +64,13 @@ struct EntryView: View {
     /// Width of the typed amount at full size, and the width the field has. Used to shrink the amount to fit.
     @State private var amountNaturalWidth: CGFloat = 0
     @State private var amountFieldWidth: CGFloat = 0
+    /// New entries only: also set this up to come due again. Nil logs it once.
+    @State private var repeatFrequency: RepeatFrequency?
+    /// With Repeat on: log it by itself on each date (Auto) instead of waiting on Home (Ask first).
+    @State private var repeatAuto = false
+
+    /// Repeat shows for a brand-new entry, not when editing, logging a due one, or filling from a link.
+    private var canRepeat: Bool { editing == nil && request == nil && recurring == nil }
 
     private static let amountMaxSize: CGFloat = 100
     private static let amountMinSize: CGFloat = 40
@@ -101,8 +112,7 @@ struct EntryView: View {
     private var mine: [Account] { groups.first { $0.label == "Mine" }?.accounts ?? [] }
 
     private var centavos: Int {
-        guard let d = Double(amountText.replacingOccurrences(of: ",", with: "")) else { return 0 }
-        return Int((d * 100).rounded())
+        AmountText.centavos(amountText) ?? 0
     }
 
     private var canSave: Bool {
@@ -140,7 +150,6 @@ struct EntryView: View {
                         formChoice = .init(person: nil, payee: kind == .expense)
                     }
                     if let name = newPayeeName, kind == .expense, toID == nil { newPayeeHint(name, p) }
-                    if kind == .expense { categoryRow(p) }
                     if let person = loanOther?.owner { loanToggle(person, p).id("loanToggle") }
                     extras(p)
                 }
@@ -170,7 +179,8 @@ struct EntryView: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Close")
-                PrimaryButton(title: editing == nil && request == nil ? "Save & new" : "Save", enabled: canSave, action: save)
+                PrimaryButton(title: recurring != nil ? "Log" : (editing == nil && request == nil ? "Save & new" : "Save"),
+                              enabled: canSave, action: save)
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -207,9 +217,13 @@ struct EntryView: View {
                 amountFocused = true
             } else if let request {
                 fill(from: request)
+            } else if let recurring {
+                load(recurring)
+                amountFocused = true
             } else {
                 applyDefaults()
                 if let preselect { pick(preselect) }
+                repeatFrequency = startRepeating
                 amountFocused = true
             }
             baseline = fingerprint
@@ -221,19 +235,21 @@ struct EntryView: View {
             // Lending to someone from Expense: loans move money, they aren't spending.
             if kind == .expense, account(id)?.isLoan == true { switchToTransfer() }
             // A payee you've used before brings its category along, so most expenses need no extra tap.
-            if kind == .expense, !categoryTouched, let payee = account(id), let usual = payee.usualCategoryKey,
-               categories.contains(where: { $0.key == usual }) {
-                withAnimation(.easeOut(duration: 0.15)) {
-                    categoryKey = usual
-                    categoryFrom = payee.name
-                }
-            }
+            if kind == .expense { fillCategory(from: account(id)) }
         }
         .onChange(of: fromID) { _, id in
             // Borrowing or a payback from Income: same, it's a Transfer.
             if kind == .income, account(id)?.isLoan == true { switchToTransfer() }
+            // Same for who paid you: Salary brings Salary.
+            if kind == .income { fillCategory(from: account(id)) }
         }
         .onChange(of: kind) {
+            // Spending and income have their own categories: a pick from the other list doesn't carry over.
+            if let key = categoryKey, !categories.contains(where: { $0.key == key }) {
+                categoryKey = nil
+                categoryFrom = nil
+                categoryTouched = false
+            }
             if skipDefaults {
                 skipDefaults = false
                 return
@@ -255,7 +271,7 @@ struct EntryView: View {
 
     private func header(_ p: Palette) -> some View {
         HStack {
-            Text(editing == nil ? "New entry" : "Edit entry").font(.outfit(17, .bold))
+            Text(editing != nil ? "Edit entry" : (recurring != nil ? "Log recurring" : "New entry")).font(.outfit(17, .bold))
             Spacer()
             if editing != nil {
                 Button { confirmDelete = true } label: {
@@ -277,6 +293,8 @@ struct EntryView: View {
                     .font(.barlow(17, .medium))
             }
             .foregroundStyle(p.muted)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
         }
         .padding(.horizontal, 4)
         .frame(height: 40)
@@ -286,17 +304,29 @@ struct EntryView: View {
         let dark = scheme == .dark
         let size = amountSize
         return VStack(spacing: 6) {
-            Text(kind.rawValue.uppercased())
-                .font(.outfit(11, .semibold))
-                .tracking(1.8)
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Text(kind.rawValue.uppercased())
+                    .font(.outfit(11, .semibold))
+                    .tracking(1.8)
+                    .foregroundStyle(.white.opacity(0.6))
+                    // The Expense / Income / Transfer switch below already says this.
+                    .accessibilityHidden(true)
+                Spacer()
+                if kind != .transfer, let from = categoryFrom, categoryKey != nil {
+                    Text("Category from \(from)")
+                        .font(.outfit(11, .medium))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .lineLimit(1)
+                        .transition(.opacity)
+                }
+            }
 
             ZStack {
-                Text("₱")
+                Text(Money.symbol)
                     .font(.barlow(34, .medium))
                     .foregroundStyle(.white.opacity(0.5))
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityHidden(true)
                 TextField("", text: $amountText, prompt: Text("0").foregroundStyle(.white.opacity(0.28)))
                     .textFieldStyle(.plain)
                     .font(.barlow(size, .semibold))
@@ -317,17 +347,20 @@ struct EntryView: View {
                             .hidden()
                             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { amountNaturalWidth = $0 }
                     }
-                    .padding(.horizontal, 30)
+                    // Room for the currency sign on the left, more for longer ones like "AED".
+                    .padding(.horizontal, 30 + CGFloat(max(0, Money.symbol.count - 1)) * 16)
                     .onChange(of: amountText) { _, new in
                         let clean = Self.sanitize(new)
                         if clean != new { amountText = clean }
                     }
-                    .accessibilityLabel("Amount in pesos")
+                    .accessibilityLabel("\(kind.rawValue.capitalized) amount in \(Currency.current.name)")
             }
             .frame(height: 110)
             .animation(.easeOut(duration: 0.1), value: size)
+
+            if kind != .transfer { categoryChips }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, Self.heroInset)
         .padding(.vertical, 16)
         .frame(minHeight: 150)
         .background {
@@ -344,13 +377,14 @@ struct EntryView: View {
         .onTapGesture { amountFocused = true }
     }
 
-    /// Optional extras under the rails, as equal tiles: Note and Receipt. More tiles can join the same row.
+    /// Optional extras under the rails, as equal tiles: Note, Receipt, and Repeat on new entries.
     /// The note field opens under the tiles; when editing, the receipt shows as a large photo card.
     private func extras(_ p: Palette) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 noteTile(p)
                 receiptTile(p)
+                if canRepeat { repeatTile(p) }
             }
             if showNote {
                 TextField("", text: $note, prompt: Text("Note").foregroundStyle(p.muted))
@@ -360,6 +394,7 @@ struct EntryView: View {
                     .background(p.card, in: .rect(cornerRadius: 16))
                     .submitLabel(.done)
                     .onSubmit { noteFocused = false }
+                    .accessibilityLabel("Note")
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 noteChips(p)
             }
@@ -464,6 +499,7 @@ struct EntryView: View {
                 } label: {
                     Text(k.rawValue.capitalized)
                         .font(.outfit(14, on ? .semibold : .medium))
+                        .lineLimit(1).minimumScaleFactor(0.75)
                         .foregroundStyle(on ? p.fg : p.muted)
                         .frame(maxWidth: .infinity)
                         .frame(height: 38)
@@ -484,51 +520,62 @@ struct EntryView: View {
         .background(p.chip, in: .rect(cornerRadius: 16))
     }
 
-    /// What the expense was for, as one row of pill chips. Optional; tap the picked one again to clear it.
+    /// The amount card's side padding, and the width of the fade at each end of the category chips.
+    private static let heroInset: CGFloat = 18
+    private static let chipFade: CGFloat = 24
+
+    /// The categories for this kind of entry: spending ones on Expense, income ones on Income.
+    private var categories: [SpendCategory] { allCategories.filter { $0.isIncome == (kind == .income) } }
+
+    /// Fills in the payee's usual category, unless one was picked by hand.
+    private func fillCategory(from payee: Account?) {
+        guard !categoryTouched, let payee, let usual = payee.usualCategoryKey,
+              categories.contains(where: { $0.key == usual }) else { return }
+        withAnimation(.easeOut(duration: 0.15)) {
+            categoryKey = usual
+            categoryFrom = payee.name
+        }
+    }
+
+    /// What the expense was for, or where the income came from: one scroll of pill chips along the bottom of the amount card.
+    /// Optional; tap the picked one again to clear it. Picking a payee fills it in from that payee.
     @ViewBuilder
-    private func categoryRow(_ p: Palette) -> some View {
+    private var categoryChips: some View {
         if !categories.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    SectionLabel("Category")
-                    Spacer()
-                    Text(categoryHint)
-                        .font(.outfit(12, .medium))
-                        .foregroundStyle(p.muted)
-                        .lineLimit(1)
-                        .contentTransition(.opacity)
-                }
-                .padding(.horizontal, 4)
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(categories) { c in
-                                categoryChip(c, on: c.key == categoryKey, p).id(c.key)
-                            }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(categories) { c in
+                            categoryChip(c, on: c.key == categoryKey).id(c.key)
                         }
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 2)
                     }
-                    .scrollIndicators(.hidden)
-                    .padding(.horizontal, -4)
-                    .onChange(of: categoryKey) { _, new in
-                        // A category filled in from the payee may sit off screen: bring it into view.
-                        guard let new else { return }
-                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(new, anchor: .center) }
+                    // The first chip starts in line with the card's text.
+                    .padding(.horizontal, Self.heroInset)
+                }
+                .scrollIndicators(.hidden)
+                // The row runs to the card's edges and fades the chips out there instead of cutting them off.
+                .mask {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Self.chipFade)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Self.chipFade)
                     }
+                }
+                .padding(.horizontal, -Self.heroInset)
+                .onChange(of: categoryKey) { _, new in
+                    // A category filled in from the payee may sit off screen: bring it into view.
+                    guard let new else { return }
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(new, anchor: .center) }
                 }
             }
             .transition(.opacity)
         }
     }
 
-    /// Right side of the Category label: where it came from, or that it's optional.
-    private var categoryHint: String {
-        guard categoryKey != nil else { return "Optional" }
-        return categoryFrom.map { "Picked from \($0)" } ?? ""
-    }
-
-    private func categoryChip(_ c: SpendCategory, on: Bool, _ p: Palette) -> some View {
+    /// White on the dark amount card; the picked one turns white with dark text.
+    private func categoryChip(_ c: SpendCategory, on: Bool) -> some View {
         Button {
             categoryTouched = true
             withAnimation(.easeOut(duration: 0.15)) {
@@ -536,17 +583,19 @@ struct EntryView: View {
                 categoryFrom = nil
             }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: c.symbol).font(.system(size: 13, weight: .semibold))
-                Text(c.name).font(.outfit(14, .medium)).lineLimit(1)
+            HStack(spacing: 5) {
+                Image(systemName: c.symbol).font(.system(size: 12, weight: .semibold))
+                Text(c.name).font(.outfit(13, .medium)).lineLimit(1)
             }
-            .padding(.horizontal, 13)
-            .frame(height: 36)
-            .foregroundStyle(on ? p.bg : p.fg)
-            .background(on ? p.fg : p.chip, in: .capsule)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .foregroundStyle(on ? Color(hex: "#1D161E") : Color.white.opacity(0.85))
+            .background(on ? Color.white : Color.white.opacity(0.1), in: .capsule)
+            .overlay(Capsule().strokeBorder(Color.white.opacity(on ? 0 : 0.12), lineWidth: 1))
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Category \(c.name)")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -596,9 +645,12 @@ struct EntryView: View {
                     withAnimation(Self.wheelAnimation) { showWheel = false }
                 }
                 dateChip(other ? date.formatted(.dateTime.month(.abbreviated).day().year()) : "Pick date",
-                         on: other || showWheel, p, icon: "calendar") {
+                         on: other || showWheel, p, icon: "calendar",
+                         spoken: other ? date.formatted(.dateTime.month(.wide).day().year()) : "Pick date",
+                         hint: showWheel ? "Hides the date wheel" : "Shows a date wheel") {
                     withAnimation(Self.wheelAnimation) { showWheel.toggle() }
                 }
+                Spacer(minLength: 0)
             }
             if showWheel {
                 #if os(iOS)
@@ -625,52 +677,109 @@ struct EntryView: View {
     }
 
     private func dateChip(_ title: String, on: Bool, _ p: Palette, icon: String? = nil,
+                          spoken: String? = nil, hint: String = "",
                           action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                if let icon { Image(systemName: icon).font(.system(size: 13, weight: .semibold)) }
-                Text(title).font(.outfit(14, .semibold)).lineLimit(1)
+            // Compact pills that fit their text, as in the design.
+            HStack(spacing: 5) {
+                if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
+                Text(title).font(.outfit(14, .medium)).lineLimit(1)
             }
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity)
-            .frame(height: 42)
+            .padding(.horizontal, 13)
+            .frame(height: 36)
             .foregroundStyle(on ? p.bg : p.fg)
-            .background(on ? p.fg : p.card, in: .rect(cornerRadius: 14))
-            .contentShape(.rect)
+            .background(on ? p.fg : p.chip, in: .capsule)
+            .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(spoken ?? title)
+        .accessibilityHint(hint)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    /// The Repeat tile: off, or how often plus Auto / Ask first. Dark when on, like the other extras.
+    private func repeatTile(_ p: Palette) -> some View {
+        let on = repeatFrequency != nil
+        return Menu {
+            Picker("Repeat", selection: $repeatFrequency.animation(.easeOut(duration: 0.15))) {
+                Text("Don't repeat").tag(RepeatFrequency?.none)
+                ForEach(RepeatFrequency.allCases) { f in
+                    Text(f.describe(start: date)).tag(Optional(f))
+                }
+            }
+            .pickerStyle(.inline)
+            if on {
+                Picker("When it comes", selection: $repeatAuto) {
+                    Text("Ask first: wait on Home").tag(false)
+                    Text("Auto: log it on the day").tag(true)
+                }
+                .pickerStyle(.inline)
+            }
+        } label: {
+            Group {
+                if let f = repeatFrequency {
+                    VStack(spacing: 2) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "repeat").font(.system(size: 14, weight: .semibold))
+                            Text(f.label).font(.outfit(12, .semibold)).lineLimit(1)
+                        }
+                        Text("\(repeatAuto ? "Auto" : "Ask first") · next \(f.date(1, after: date).formatted(.dateTime.month(.abbreviated).day()))")
+                            .font(.outfit(11)).opacity(0.7).lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                } else {
+                    VStack(spacing: 4) {
+                        Image(systemName: "repeat").font(.system(size: 18, weight: .medium))
+                        Text("Repeat").font(.outfit(12, .medium))
+                    }
+                }
+            }
+            .foregroundStyle(on ? p.bg : p.fg)
+            .frame(maxWidth: .infinity)
+            .frame(height: 64)
+            .background(on ? p.fg : p.card, in: .rect(cornerRadius: 16))
+            .contentShape(.rect(cornerRadius: 16))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .accessibilityLabel(repeatFrequency.map { "Repeats \($0.label), \(repeatAuto ? "Auto" : "Ask first")" } ?? "Repeat")
     }
 
     // MARK: Logic
 
-    /// Keeps digits, one dot, and at most two decimals, with commas every three digits: "12,500.75".
+    /// Keeps digits, one decimal mark, and at most two decimals (none for yen or won), grouped every
+    /// three digits with the device's separators: "12,500.75", or "12.500,75" where commas are decimals.
     static func sanitize(_ s: String) -> String {
+        let dot = AmountText.decimalSeparator
+        let maxDecimals = Currency.current.decimals
         var out = ""
         var seenDot = false
         var decimals = 0
         for ch in s {
             if ch.isASCII, ch.isNumber {
                 if seenDot {
-                    guard decimals < 2 else { continue }
+                    guard decimals < maxDecimals else { continue }
                     decimals += 1
                 }
                 if !seenDot, out == "0" { out = "" }
                 out.append(ch)
-            } else if ch == "." && !seenDot {
+            } else if ch == dot && !seenDot {
                 seenDot = true
+                // No decimals in this currency: drop the mark and everything typed after it.
+                guard maxDecimals > 0 else { continue }
                 if out.isEmpty { out = "0" }
-                out.append(ch)
+                out.append(".")
             }
         }
         let parts = out.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
         let whole = String(parts.first ?? "").prefix(9)
+        let group = AmountText.groupingSeparator
         var grouped = ""
         for (i, ch) in whole.enumerated() {
-            if i > 0 && (whole.count - i) % 3 == 0 { grouped.append(",") }
+            if i > 0 && (whole.count - i) % 3 == 0 { grouped.append(group) }
             grouped.append(ch)
         }
-        return parts.count > 1 ? grouped + "." + String(parts[1]) : grouped
+        return parts.count > 1 ? grouped + String(dot) + String(parts[1]) : grouped
     }
 
     private struct LastPair: Codable {
@@ -781,6 +890,7 @@ struct EntryView: View {
                                 .background(p.chip, in: .capsule)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityHint("Uses this as the note")
                     }
                 }
                 .padding(.horizontal, 2)
@@ -815,7 +925,7 @@ struct EntryView: View {
         applyDefaults()
         if r.hasAmount {
             let c = r.centavos
-            amountText = Self.sanitize(c % 100 == 0 ? String(c / 100) : String(format: "%.2f", Double(c) / 100))
+            amountText = Self.sanitize(AmountText.editable(c))
         }
         date = r.date
         note = r.note
@@ -877,10 +987,10 @@ struct EntryView: View {
          String(date.timeIntervalSinceReferenceDate)].joined(separator: "|")
     }
 
-    /// A new entry counts as changed once an amount or note is typed; an edited or repeated one once anything differs.
+    /// A new entry counts as changed once an amount or note is typed; an edited, repeated or recurring one once anything differs.
     private var dirty: Bool {
         // After Save & new, a repeated entry is a fresh blank one too.
-        if editing == nil && (template == nil || savedCount > 0) {
+        if editing == nil && recurring == nil && (template == nil || savedCount > 0) {
             return !amountText.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || receipt != nil
         }
         return baseline != nil && fingerprint != baseline
@@ -888,23 +998,32 @@ struct EntryView: View {
 
     /// Fills the screen from the entry being edited.
     private func load(_ e: Entry) {
-        if e.kind != kind {
-            skipDefaults = true
-            kind = e.kind
-        }
-        let c = e.amountCentavos
-        amountText = Self.sanitize(c % 100 == 0 ? String(c / 100) : String(format: "%.2f", Double(c) / 100))
-        note = e.note
-        showNote = !e.note.isEmpty
+        fillFields(kind: e.kind, centavos: e.amountCentavos, note: e.note, from: e.from, to: e.to, date: e.date, isLoan: e.isLoan)
         // A repeated entry is a new purchase: it doesn't take the old receipt.
         receipt = e === editing ? e.receipt : nil
-        fromID = e.from?.persistentModelID
-        toID = e.to?.persistentModelID
-        date = e.date
-        isLoan = e.isLoan
         // An older expense with no category shows its payee's usual one, the same one Analytics counts it under.
-        categoryKey = e.effectiveCategoryKey
+        categoryKey = e.category(in: allCategories)?.key
         categoryTouched = true
+    }
+
+    /// Fills the screen from a due recurring entry, dated its next due date.
+    private func load(_ r: Recurring) {
+        fillFields(kind: r.kind, centavos: r.amountCentavos, note: r.note, from: r.from, to: r.to, date: r.nextDue, isLoan: r.isLoan)
+    }
+
+    private func fillFields(kind k: EntryKind, centavos c: Int, note n: String, from: Account?, to: Account?,
+                            date d: Date, isLoan loan: Bool) {
+        if k != kind {
+            skipDefaults = true
+            kind = k
+        }
+        amountText = Self.sanitize(AmountText.editable(c))
+        note = n
+        showNote = !n.isEmpty
+        fromID = from?.persistentModelID
+        toID = to?.persistentModelID
+        date = d
+        isLoan = loan
     }
 
     private func save() {
@@ -918,8 +1037,8 @@ struct EntryView: View {
             editing.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
             if editing.receipt != receipt { editing.receipt = receipt }
             editing.isLoan = isLoan && loanOther != nil
-            editing.categoryKey = kind == .expense ? (categoryKey ?? "") : ""
-            if kind == .expense { rememberCategory(for: editing.to) }
+            editing.categoryKey = kind == .transfer ? "" : (categoryKey ?? "")
+            if kind != .transfer { rememberCategory(for: kind == .income ? editing.from : editing.to) }
             try? context.save()
             dismiss()
             return
@@ -934,36 +1053,57 @@ struct EntryView: View {
         }
         rememberAccounts()
         savedCount += 1
-        let entry = Entry(amountCentavos: amount, kind: kind, date: date,
-                          from: account(fromID), to: payee,
-                          note: note.trimmingCharacters(in: .whitespacesAndNewlines))
-        entry.isLoan = isLoan && loanOther != nil
-        if kind == .expense {
-            entry.categoryKey = categoryKey ?? ""
-            rememberCategory(for: payee)
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let loan = isLoan && loanOther != nil
+        // Repeat with a date after today only sets it up: the first one comes on that day.
+        let startsLater = canRepeat && repeatFrequency != nil && Calendar.current.startOfDay(for: date) > Calendar.current.startOfDay(for: .now)
+        if kind != .transfer { rememberCategory(for: kind == .income ? account(fromID) : payee) }
+        if !startsLater {
+            let entry = Entry(amountCentavos: amount, kind: kind, date: date, from: account(fromID), to: payee, note: trimmed)
+            entry.isLoan = loan
+            if kind != .transfer { entry.categoryKey = categoryKey ?? "" }
+            entry.receipt = receipt
+            context.insert(entry)
         }
-        entry.receipt = receipt
-        context.insert(entry)
+        if let recurring {
+            // A due one is logged: the rule moves on to its next date.
+            recurring.advance()
+        }
+        var repeats: RepeatFrequency?
+        if canRepeat, let f = repeatFrequency {
+            let rule = Recurring(amountCentavos: amount, kind: kind, frequency: f, startDate: date,
+                                 from: account(fromID), to: payee, note: trimmed)
+            rule.isLoan = loan
+            rule.autoLog = repeatAuto
+            // Logged today or earlier, this entry is the first date and the rule moves on to the next.
+            rule.handledCount = startsLater ? 0 : 1
+            context.insert(rule)
+            repeats = f
+        }
         try? context.save()
-        if request != nil {
-            // A one-off from another app: done, back to where you were.
+        if request != nil || recurring != nil {
+            // A one-off from another app, or a due recurring entry: done, back to where you were.
             dismiss()
             return
         }
 
-        let peso = (Double(amount) / 100).formatted(.number.precision(.fractionLength(2)))
-        withAnimation(.spring(response: 0.35)) { toast = "Saved ₱\(peso) · ready for the next one" }
+        let repeatNote = repeats.map { " · repeats \($0.label.lowercased())" } ?? " · ready for the next one"
+        withAnimation(.spring(response: 0.35)) {
+            toast = startsLater
+                ? "Set up \(Money.peso(amount)) · first on \(date.formatted(.dateTime.month(.abbreviated).day()))"
+                : "Saved \(Money.peso(amount))\(repeatNote)"
+        }
+        repeatFrequency = nil
+        repeatAuto = false
         amountText = ""
         note = ""
         showNote = false
         receipt = nil
-        if kind == .expense {
-            toID = nil
-            categoryKey = nil
-            categoryFrom = nil
-            categoryTouched = false
-        }
+        if kind == .expense { toID = nil }
         if kind == .income { fromID = nil }
+        categoryKey = nil
+        categoryFrom = nil
+        categoryTouched = false
         amountFocused = true
         Task {
             try? await Task.sleep(for: .seconds(1.8))

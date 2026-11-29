@@ -44,7 +44,8 @@ struct FlowLayout: Layout {
     }
 }
 
-/// Settings' Categories card: every category as a chip with its color dot, and a dashed "+ Add" chip.
+/// Settings' Categories cards (one for spending, one for income): each category as a chip with its color dot,
+/// and a dashed "+ Add" chip.
 /// Tapping a chip edits it.
 struct CategoryChips: View {
     let categories: [SpendCategory]
@@ -89,6 +90,8 @@ struct CategoryChips: View {
 struct CategoryForm: View {
     /// Nil adds a new category.
     var editing: SpendCategory? = nil
+    /// For a new one: start as an income category.
+    var income = false
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -97,12 +100,13 @@ struct CategoryForm: View {
     @State private var name = ""
     @State private var symbol = "tag"
     @State private var colorHex = Categories.colors[0]
+    @State private var isIncome = false
     @State private var askDiscard = false
     @State private var confirmDelete = false
     @State private var baseline = ""
 
     private var trimmed: String { name.trimmingCharacters(in: .whitespaces) }
-    private var fingerprint: String { [trimmed, symbol, colorHex].joined(separator: "|") }
+    private var fingerprint: String { [trimmed, symbol, colorHex, String(isIncome)].joined(separator: "|") }
     private var dirty: Bool { fingerprint != baseline }
 
     var body: some View {
@@ -143,9 +147,11 @@ struct CategoryForm: View {
                     .background(Color(hex: colorHex), in: .capsule)
                     .frame(maxWidth: .infinity)
 
+                    kindSwitch(p)
+
                     HStack {
                         Text("Name").font(.outfit(15, .medium))
-                        TextField("e.g. Pets", text: $name)
+                        TextField(isIncome ? "e.g. Rental income" : "e.g. Pets", text: $name)
                             .font(.outfit(15, .semibold))
                             .multilineTextAlignment(.trailing)
                             .submitLabel(.done)
@@ -221,6 +227,9 @@ struct CategoryForm: View {
                 name = editing.name
                 symbol = editing.symbol
                 colorHex = editing.colorHex
+                isIncome = editing.isIncome
+            } else {
+                isIncome = income
             }
             baseline = fingerprint
         }
@@ -235,22 +244,49 @@ struct CategoryForm: View {
         }
     }
 
+    /// Spending (shows on Expense entries) or Income (shows on Income entries).
+    private func kindSwitch(_ p: Palette) -> some View {
+        HStack(spacing: 4) {
+            ForEach([false, true], id: \.self) { income in
+                let on = isIncome == income
+                Button { withAnimation(.easeOut(duration: 0.15)) { isIncome = income } } label: {
+                    Text(income ? "Income" : "Spending")
+                        .font(.outfit(14, on ? .semibold : .medium))
+                        .foregroundStyle(on ? p.fg : p.muted)
+                        .frame(maxWidth: .infinity).frame(height: 38)
+                        .background {
+                            if on {
+                                RoundedRectangle(cornerRadius: 13).fill(p.card)
+                                    .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+                            }
+                        }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(p.chip, in: .rect(cornerRadius: 16))
+    }
+
     private func save() {
         guard !trimmed.isEmpty else { return }
         if let editing {
             editing.name = trimmed
             editing.symbol = symbol
             editing.colorHex = colorHex
+            editing.isIncome = isIncome
         } else {
             context.insert(SpendCategory(name: trimmed, symbol: symbol, colorHex: colorHex,
-                                         sortOrder: (categories.map(\.sortOrder).max() ?? 0) + 1))
+                                         sortOrder: (categories.map(\.sortOrder).max() ?? 0) + 1, isIncome: isIncome))
         }
         try? context.save()
         dismiss()
     }
 }
 
-/// Settings > Categories > Edit: hold and drag to reorder (the order chips show on the entry screen), swipe to delete,
+/// Settings > Categories > Edit: spending and income lists. Hold and drag to reorder (the order chips show on the entry screen), swipe to delete,
 /// tap to edit.
 struct CategoriesSheet: View {
     @Environment(\.modelContext) private var context
@@ -285,30 +321,12 @@ struct CategoriesSheet: View {
             .padding(.bottom, 8)
 
             List {
-                ForEach(categories) { c in
-                    Button { editing = c } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: c.symbol)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 30, height: 30)
-                                .background(Color(hex: c.colorHex), in: .rect(cornerRadius: 9))
-                            Text(c.name).font(.outfit(15, .semibold))
-                            Spacer()
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .listRowBackground(p.card)
-                }
-                .onMove(perform: move)
-                .onDelete { offsets in
-                    for i in offsets { Categories.delete(categories[i], in: context) }
-                }
+                Section("Spending") { rows(spending) }
+                Section("Income") { rows(income) }
             }
             .scrollContentBackground(.hidden)
 
-            Text("Hold and drag to reorder. Swipe to delete; its expenses are kept, with no category.")
+            Text("Hold and drag to reorder. Swipe to delete; its entries are kept, with no category.")
                 .font(.outfit(12))
                 .foregroundStyle(p.muted)
                 .padding(.horizontal, 20)
@@ -321,10 +339,39 @@ struct CategoriesSheet: View {
         .sheet(isPresented: $adding) { CategoryForm() }
     }
 
-    private func move(from source: IndexSet, to destination: Int) {
-        var list = categories
+    private var spending: [SpendCategory] { categories.filter { !$0.isIncome } }
+    private var income: [SpendCategory] { categories.filter(\.isIncome) }
+
+    private func rows(_ list: [SpendCategory]) -> some View {
+        let p = Palette.of(scheme)
+        return ForEach(list) { c in
+            Button { editing = c } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: c.symbol)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Color(hex: c.colorHex), in: .rect(cornerRadius: 9))
+                    Text(c.name).font(.outfit(15, .semibold))
+                    Spacer()
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .listRowBackground(p.card)
+        }
+        .onMove { move(list, from: $0, to: $1) }
+        .onDelete { offsets in
+            for i in offsets { Categories.delete(list[i], in: context) }
+        }
+    }
+
+    /// Reorders within one list (spending or income); the other list keeps its order.
+    private func move(_ section: [SpendCategory], from source: IndexSet, to destination: Int) {
+        var list = section
         list.move(fromOffsets: source, toOffset: destination)
-        for (i, c) in list.enumerated() where c.sortOrder != i { c.sortOrder = i }
+        let others = categories.filter { c in !section.contains { $0.persistentModelID == c.persistentModelID } }
+        for (i, c) in (others + list).enumerated() where c.sortOrder != i { c.sortOrder = i }
         try? context.save()
     }
 }

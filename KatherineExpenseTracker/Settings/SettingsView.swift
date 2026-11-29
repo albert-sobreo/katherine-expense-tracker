@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// The things rarely touched: accounts, Home accounts, budget, categories, privacy, people, CSV, backup and restore, and help.
+/// The things rarely touched: accounts, Home accounts, currency, budget, recurring entries, categories, privacy, people, CSV, backup and restore, and help.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -17,11 +17,15 @@ struct SettingsView: View {
     @AppStorage(AppLock.hideAmountsKey) private var hideAmounts = false
 
     @State private var showBudget = false
+    @State private var showRecurring = false
+    @Query private var recurring: [Recurring]
+    @State private var showCurrency = false
     @State private var showAccounts = false
     @State private var addingPerson = false
     @State private var showHomeAccounts = false
     @State private var editingCategory: SpendCategory?
-    @State private var addingCategory = false
+    /// Adding a category: false for spending, true for income.
+    @State private var addingCategory: Bool?
     @State private var showCategories = false
     @Query private var allAccounts: [Account]
     @State private var editingPerson: Person?
@@ -58,21 +62,36 @@ struct SettingsView: View {
                         }
                     }
 
-                    group("Budget", p) {
+                    group("Money", p) {
+                        let c = Currency.current
+                        row("Currency", "banknote", sub: "\(c.name) (\(c.symbol))", p) { showCurrency = true }
+                        divider(p)
                         row("Monthly budget", "target",
                             sub: budget > 0 ? Money.peso(budget) + " a month" : "Not set", p) { showBudget = true }
                     }
 
+                    group("Recurring", p) {
+                        let n = recurring.count
+                        row("Recurring entries", "repeat",
+                            sub: n == 0 ? "Salary, rent, subscriptions" : (n == 1 ? "1 set up" : "\(n) set up"), p) {
+                            showRecurring = true
+                        }
+                    }
+
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(alignment: .firstTextBaseline) {
-                            SectionLabel("Categories")
+                            SectionLabel("Spending categories")
                             Spacer()
                             Button("Edit") { showCategories = true }
                                 .buttonStyle(.plain)
                                 .font(.outfit(13, .medium))
                         }
                         .padding(.horizontal, 4)
-                        CategoryChips(categories: categories, onEdit: { editingCategory = $0 }, onAdd: { addingCategory = true })
+                        CategoryChips(categories: categories.filter { !$0.isIncome },
+                                      onEdit: { editingCategory = $0 }, onAdd: { addingCategory = false })
+                        SectionLabel("Income categories").padding(.horizontal, 4).padding(.top, 6)
+                        CategoryChips(categories: categories.filter(\.isIncome),
+                                      onEdit: { editingCategory = $0 }, onAdd: { addingCategory = true })
                     }
 
                     group("Privacy", p) {
@@ -166,6 +185,7 @@ struct SettingsView: View {
                 guard let backup = pendingRestore else { return }
                 backup.restore(into: context)
                 budget = backup.budget
+                if let code = backup.currency, Currency.with(code: code) != nil { CurrencySetting.shared.code = code }
                 pendingRestore = nil
                 alertTitle = "Restored"
                 importMessage = "Everything is back as of the backup: \(backup.summary)."
@@ -174,6 +194,8 @@ struct SettingsView: View {
             Text("Backup: \(pendingRestore?.summary ?? ""). Everything in the app now is deleted first, on all devices using this iCloud account. Back up first if you might need it.")
         }
         .sheet(isPresented: $showBudget) { BudgetSheet() }
+        .sheet(isPresented: $showRecurring) { RecurringListView() }
+        .sheet(isPresented: $showCurrency) { CurrencySheet() }
         .sheet(isPresented: $addingPerson) { PersonSheet() }
         .sheet(isPresented: $showHomeAccounts) { HomeAccountsSheet() }
         .sheet(isPresented: $showAccounts) {
@@ -182,7 +204,9 @@ struct SettingsView: View {
         }
         .sheet(item: $editingPerson) { PersonEditSheet(person: $0) }
         .sheet(item: $editingCategory) { CategoryForm(editing: $0) }
-        .sheet(isPresented: $addingCategory) { CategoryForm() }
+        .sheet(isPresented: Binding(get: { addingCategory != nil }, set: { if !$0 { addingCategory = nil } })) {
+            CategoryForm(income: addingCategory ?? false)
+        }
         .sheet(isPresented: $showCategories) { CategoriesSheet() }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             guard case .success(let url) = result else { return }

@@ -501,6 +501,8 @@ struct EntriesView: View {
             .overlay(alignment: .bottom) { Rectangle().fill(grid).frame(height: 1) }
         }
         .frame(height: rowHeight)
+        // Rows have a fixed height, like a spreadsheet: text grows only as far as it fits.
+        .dynamicTypeSize(...DynamicTypeSize.compactMaximum)
         .background(bg)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)

@@ -396,7 +396,7 @@ struct SearchView: View {
     // MARK: Matching
 
     /// True if the entry matches the search: payee or payer, account (including whose it is), note, or amount.
-    /// Amounts match with or without commas and the peso sign, so "1250", "1,250" and "₱1,250" all find ₱1,250.
+    /// Amounts match with or without commas and the currency sign, so "1250", "1,250" and "₱1,250" all find ₱1,250.
     static func matches(_ e: Entry, query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
@@ -406,6 +406,7 @@ struct SearchView: View {
 
         let digits = q.replacingOccurrences(of: ",", with: "")
             .replacingOccurrences(of: "₱", with: "")
+            .replacingOccurrences(of: Money.symbol, with: "")
             .trimmingCharacters(in: .whitespaces)
         guard !digits.isEmpty, digits.allSatisfy({ $0.isNumber || $0 == "." }) else { return false }
         let pesos = e.amountCentavos / 100, cents = e.amountCentavos % 100

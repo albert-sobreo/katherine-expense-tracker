@@ -24,6 +24,8 @@ struct WidgetSnapshot: Codable, Equatable {
     var top: [Item]
     /// Monthly budget in centavos, 0 when none is set.
     var budget: Int = 0
+    /// The app's currency sign, so the widget shows the same one.
+    var symbol: String = "₱"
 
     static let key = "widgetSnapshot"
 
@@ -41,7 +43,8 @@ struct WidgetSnapshot: Codable, Equatable {
             .sorted { $0.amount > $1.amount }
             .prefix(3)
         return WidgetSnapshot(month: month, spent: totals.expense, income: totals.income,
-                              net: MonthTotals.netBalance(accounts), top: Array(top), budget: budget)
+                              net: MonthTotals.netBalance(accounts), top: Array(top), budget: budget,
+                              symbol: Currency.current.symbol)
     }
 
     func save() {
