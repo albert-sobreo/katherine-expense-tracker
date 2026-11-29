@@ -11,6 +11,7 @@ struct ContentView: View {
     /// The "New Entry" shortcut asked for the entry screen.
     @State private var showNewEntry = false
     @Query private var accounts: [Account]
+    @Query private var categories: [SpendCategory]
     private let router = IntentRouter.shared
 
     var body: some View {
@@ -30,6 +31,8 @@ struct ContentView: View {
         .focusEffectDisabled()
         #endif
         .task { Setup.me(in: context) }
+        // Starter categories on first launch; merges copies another device synced in (runs again when the count changes).
+        .task(id: categories.count) { Categories.setUp(in: context) }
         .onOpenURL { url in
             guard didFinishOnboarding, let request = LogRequest(url: url) else { return }
             logRequest = request
@@ -62,5 +65,5 @@ struct ContentView: View {
 
 #Preview {
     ContentView()
-        .modelContainer(for: [Person.self, Account.self, Entry.self], inMemory: true)
+        .modelContainer(for: [Person.self, Account.self, Entry.self, SpendCategory.self], inMemory: true)
 }

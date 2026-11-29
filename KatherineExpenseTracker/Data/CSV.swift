@@ -55,7 +55,7 @@ enum CSV {
 
     // MARK: Export
 
-    static func export(_ entries: [Entry]) -> String {
+    static func export(_ entries: [Entry], categories: [SpendCategory]) -> String {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "yyyy-MM-dd"
@@ -67,7 +67,7 @@ enum CSV {
             let type = e.kind == .transfer && e.isLoan ? "Loan" : e.kind.rawValue.capitalized
             let cols = [fmt.string(from: e.date), type, amount,
                         e.from.map { EntriesView.describe($0) } ?? "", e.to.map { EntriesView.describe($0) } ?? "", e.note,
-                        e.category?.name ?? ""]
+                        e.category(in: categories)?.name ?? ""]
             lines.append(cols.map(escape).joined(separator: ","))
         }
         return lines.joined(separator: "\n") + "\n"
@@ -78,6 +78,7 @@ enum CSV {
     struct ImportResult {
         var imported = 0
         var createdAccounts: [String] = []
+        var createdCategories: [String] = []
         var skippedLines: [Int] = []
         /// Rows already in the app (same day, type, amount, accounts and note), left out.
         var duplicates = 0
@@ -86,6 +87,9 @@ enum CSV {
             var parts = ["Imported \(imported) \(imported == 1 ? "entry" : "entries")."]
             if !createdAccounts.isEmpty {
                 parts.append("Added \(createdAccounts.count) new: \(createdAccounts.prefix(8).joined(separator: ", "))\(createdAccounts.count > 8 ? "…" : "").")
+            }
+            if !createdCategories.isEmpty {
+                parts.append("Added \(createdCategories.count) \(createdCategories.count == 1 ? "category" : "categories"): \(createdCategories.prefix(8).joined(separator: ", "))\(createdCategories.count > 8 ? "…" : "").")
             }
             if duplicates > 0 {
                 parts.append("Left out \(duplicates) row\(duplicates == 1 ? "" : "s") already in the app.")
@@ -130,6 +134,7 @@ enum CSV {
         }
 
         let me = Setup.me(in: context)
+        var categories = (try? context.fetch(FetchDescriptor<SpendCategory>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
         let existing = (try? context.fetch(FetchDescriptor<Account>())) ?? []
         var maxOrder = existing.map(\.sortOrder).max() ?? 0
         var lookup: [String: Account] = [:]
@@ -190,11 +195,13 @@ enum CSV {
             // A Category column holding real categories sets the category. In a sheet with no payee column,
             // anything else in it is treated as the payee, as before categories existed.
             let categoryText = value(.category)
-            let category = SpendCategory.parse(categoryText)
+            var category = Categories.match(categoryText, in: categories)
             if fromName.isEmpty && toName.isEmpty {
                 let own = value(.account)
                 var other = value(.other)
-                if other.isEmpty, map[.other] == nil, category == nil { other = categoryText }
+                if other.isEmpty, map[.other] == nil, category == nil {
+                    other = categoryText
+                }
                 switch kind {
                 case .expense, .transfer: fromName = own; toName = other
                 case .income: fromName = other; toName = own
@@ -228,9 +235,20 @@ enum CSV {
             }
             let entry = Entry(amountCentavos: abs(signed), kind: kind, date: date, from: from, to: to, note: note)
             entry.isLoan = loan
-            if kind == .expense, let category {
-                entry.category = category
-                if let to, to.isPayee, to.defaultCategoryRaw.isEmpty { to.defaultCategoryRaw = category.rawValue }
+            if kind == .expense {
+                // A category name we don't have yet, in a sheet that also names the payee: add it.
+                if category == nil, !categoryText.isEmpty, (map[.other] != nil || map[.to] != nil) {
+                    let added = SpendCategory(name: categoryText, symbol: "tag", colorHex: Categories.noneHex,
+                                              sortOrder: (categories.map(\.sortOrder).max() ?? 0) + 1)
+                    context.insert(added)
+                    categories.append(added)
+                    result.createdCategories.append(categoryText)
+                    category = added
+                }
+                if let category {
+                    entry.categoryKey = category.key
+                    if let to, to.isPayee, to.defaultCategoryKey.isEmpty { to.defaultCategoryKey = category.key }
+                }
             }
             context.insert(entry)
             result.imported += 1

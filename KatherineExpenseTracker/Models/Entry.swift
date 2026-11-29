@@ -22,8 +22,8 @@ final class Entry {
     /// Transfers only: this money was lent or borrowed between Kath and the other account's owner.
     /// It shows on the Loans screen under that person.
     var isLoan: Bool = false
-    /// Expenses only: what it was for (SpendCategory raw value). Empty means none picked.
-    var categoryRaw: String = ""
+    /// Expenses only: the SpendCategory key of what it was for. Empty means none picked.
+    var categoryKey: String = ""
     var createdAt: Date = Date()
 
     var from: Account?

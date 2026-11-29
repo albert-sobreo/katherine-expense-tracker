@@ -11,6 +11,7 @@ struct AnalyticsView: View {
     @Environment(\.inSplitDetail) private var inSplitDetail
     @Environment(\.colorScheme) private var scheme
     @Query(sort: \Entry.date) private var entries: [Entry]
+    @Query(sort: \SpendCategory.sortOrder) private var categories: [SpendCategory]
 
     @State private var selectedDay: Int?
     @State private var period: Period = .month
@@ -482,9 +483,10 @@ struct AnalyticsView: View {
 
     /// The period's spending grouped by category: the entry's own, else its payee's usual one.
     private var byCategory: [ReportRow] {
-        group(inPeriod(myExpenses)) { e in
-            guard let c = e.effectiveCategory else { return (SpendCategory.noneName, SpendCategory.noneHex) }
-            return (c.name, c.hex)
+        let byKey = Dictionary(categories.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+        return group(inPeriod(myExpenses)) { e in
+            guard let key = e.effectiveCategoryKey, let c = byKey[key] else { return (Categories.noneName, Categories.noneHex) }
+            return (c.name, c.colorHex)
         }
     }
 
@@ -615,5 +617,5 @@ private struct Line: Shape {
 
 #Preview {
     AnalyticsView(month: .now)
-        .modelContainer(for: [Person.self, Account.self, Entry.self], inMemory: true)
+        .modelContainer(for: [Person.self, Account.self, Entry.self, SpendCategory.self], inMemory: true)
 }

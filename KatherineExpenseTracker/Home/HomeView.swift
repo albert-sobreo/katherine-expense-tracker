@@ -8,6 +8,7 @@ struct HomeView: View {
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Account.sortOrder) private var accounts: [Account]
     @Query(sort: \Entry.date, order: .reverse) private var entries: [Entry]
+    @Query(sort: \SpendCategory.sortOrder) private var categories: [SpendCategory]
 
     @State private var month = HomeView.startOfMonth(.now)
     @State private var showSetup = false
@@ -542,18 +543,22 @@ struct HomeView: View {
     }
 
     private func row(_ e: Entry, _ p: Palette) -> some View {
-        // Expenses take the color of the account paid from; income the payer's, transfers the destination's.
+        // Expenses take the payee's color (the account paid from when there's no payee),
+        // income the payer's, transfers the destination's. The category icon sits on top.
         let other: Account? = switch e.kind {
-        case .expense: e.from ?? e.to
+        case .expense: e.to ?? e.from
         case .income: e.from
         case .transfer: e.to
         }
+        let category = e.category(in: categories)
+        let squareHex = other?.colorHex ?? "#3F3F46"
         let title: String
         let sub: String
         switch e.kind {
         case .expense:
             title = e.to?.name ?? (e.note.isEmpty ? "Expense" : e.note)
-            sub = "From \(describe(e.from))"
+            // "Utilities · GCash •• 4821" when it has a category.
+            sub = category.map { "\($0.name) · \(describe(e.from))" } ?? "From \(describe(e.from))"
         case .income:
             title = e.from?.name ?? (e.note.isEmpty ? "Income" : e.note)
             sub = "Into \(describe(e.to))"
@@ -569,8 +574,15 @@ struct HomeView: View {
         }
         return HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 11)
-                .fill(Color(hex: other?.colorHex ?? "#3F3F46"))
+                .fill(Color(hex: squareHex))
                 .frame(width: 34, height: 34)
+                .overlay {
+                    if let category {
+                        Image(systemName: category.symbol)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color.tileText(hex: squareHex))
+                    }
+                }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.outfit(15, .semibold)).lineLimit(1)
                 Text(sub + note).font(.outfit(12)).foregroundStyle(p.muted).lineLimit(1)
@@ -625,5 +637,5 @@ struct HomeView: View {
 
 #Preview {
     HomeView()
-        .modelContainer(for: [Person.self, Account.self, Entry.self], inMemory: true)
+        .modelContainer(for: [Person.self, Account.self, Entry.self, SpendCategory.self], inMemory: true)
 }

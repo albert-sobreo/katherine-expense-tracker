@@ -8,7 +8,7 @@ import Observation
 @MainActor
 enum AppData {
     static let container: ModelContainer = {
-        let schema = Schema([Person.self, Account.self, Entry.self])
+        let schema = Schema([Person.self, Account.self, Entry.self, SpendCategory.self])
         let configuration = ModelConfiguration(schema: schema, cloudKitDatabase: .automatic)
         do {
             return try ModelContainer(for: schema, configurations: configuration)
