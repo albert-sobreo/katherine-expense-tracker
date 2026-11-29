@@ -101,8 +101,7 @@ struct EntryView: View {
     private var mine: [Account] { groups.first { $0.label == "Mine" }?.accounts ?? [] }
 
     private var centavos: Int {
-        guard let d = Double(amountText.replacingOccurrences(of: ",", with: "")) else { return 0 }
-        return Int((d * 100).rounded())
+        AmountText.centavos(amountText) ?? 0
     }
 
     private var canSave: Bool {
@@ -278,6 +277,8 @@ struct EntryView: View {
                     .font(.barlow(17, .medium))
             }
             .foregroundStyle(p.muted)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
         }
         .padding(.horizontal, 4)
         .frame(height: 40)
@@ -292,6 +293,8 @@ struct EntryView: View {
                     .font(.outfit(11, .semibold))
                     .tracking(1.8)
                     .foregroundStyle(.white.opacity(0.6))
+                    // The Expense / Income / Transfer switch below already says this.
+                    .accessibilityHidden(true)
                 Spacer()
                 if kind != .transfer, let from = categoryFrom, categoryKey != nil {
                     Text("Category from \(from)")
@@ -303,10 +306,11 @@ struct EntryView: View {
             }
 
             ZStack {
-                Text("₱")
+                Text(Money.symbol)
                     .font(.barlow(34, .medium))
                     .foregroundStyle(.white.opacity(0.5))
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityHidden(true)
                 TextField("", text: $amountText, prompt: Text("0").foregroundStyle(.white.opacity(0.28)))
                     .textFieldStyle(.plain)
                     .font(.barlow(size, .semibold))
@@ -327,12 +331,13 @@ struct EntryView: View {
                             .hidden()
                             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { amountNaturalWidth = $0 }
                     }
-                    .padding(.horizontal, 30)
+                    // Room for the currency sign on the left, more for longer ones like "AED".
+                    .padding(.horizontal, 30 + CGFloat(max(0, Money.symbol.count - 1)) * 16)
                     .onChange(of: amountText) { _, new in
                         let clean = Self.sanitize(new)
                         if clean != new { amountText = clean }
                     }
-                    .accessibilityLabel("Amount in pesos")
+                    .accessibilityLabel("\(kind.rawValue.capitalized) amount in \(Currency.current.name)")
             }
             .frame(height: 110)
             .animation(.easeOut(duration: 0.1), value: size)
@@ -372,6 +377,7 @@ struct EntryView: View {
                     .background(p.card, in: .rect(cornerRadius: 16))
                     .submitLabel(.done)
                     .onSubmit { noteFocused = false }
+                    .accessibilityLabel("Note")
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 noteChips(p)
             }
@@ -476,6 +482,7 @@ struct EntryView: View {
                 } label: {
                     Text(k.rawValue.capitalized)
                         .font(.outfit(14, on ? .semibold : .medium))
+                        .lineLimit(1).minimumScaleFactor(0.75)
                         .foregroundStyle(on ? p.fg : p.muted)
                         .frame(maxWidth: .infinity)
                         .frame(height: 38)
@@ -605,7 +612,9 @@ struct EntryView: View {
                     withAnimation(Self.wheelAnimation) { showWheel = false }
                 }
                 dateChip(other ? date.formatted(.dateTime.month(.abbreviated).day().year()) : "Pick date",
-                         on: other || showWheel, p, icon: "calendar") {
+                         on: other || showWheel, p, icon: "calendar",
+                         spoken: other ? date.formatted(.dateTime.month(.wide).day().year()) : "Pick date",
+                         hint: showWheel ? "Hides the date wheel" : "Shows a date wheel") {
                     withAnimation(Self.wheelAnimation) { showWheel.toggle() }
                 }
             }
@@ -634,11 +643,12 @@ struct EntryView: View {
     }
 
     private func dateChip(_ title: String, on: Bool, _ p: Palette, icon: String? = nil,
+                          spoken: String? = nil, hint: String = "",
                           action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let icon { Image(systemName: icon).font(.system(size: 13, weight: .semibold)) }
-                Text(title).font(.outfit(14, .semibold)).lineLimit(1)
+                Text(title).font(.outfit(14, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
             }
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity)
@@ -648,38 +658,46 @@ struct EntryView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(spoken ?? title)
+        .accessibilityHint(hint)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     // MARK: Logic
 
-    /// Keeps digits, one dot, and at most two decimals, with commas every three digits: "12,500.75".
+    /// Keeps digits, one decimal mark, and at most two decimals (none for yen or won), grouped every
+    /// three digits with the device's separators: "12,500.75", or "12.500,75" where commas are decimals.
     static func sanitize(_ s: String) -> String {
+        let dot = AmountText.decimalSeparator
+        let maxDecimals = Currency.current.decimals
         var out = ""
         var seenDot = false
         var decimals = 0
         for ch in s {
             if ch.isASCII, ch.isNumber {
                 if seenDot {
-                    guard decimals < 2 else { continue }
+                    guard decimals < maxDecimals else { continue }
                     decimals += 1
                 }
                 if !seenDot, out == "0" { out = "" }
                 out.append(ch)
-            } else if ch == "." && !seenDot {
+            } else if ch == dot && !seenDot {
                 seenDot = true
+                // No decimals in this currency: drop the mark and everything typed after it.
+                guard maxDecimals > 0 else { continue }
                 if out.isEmpty { out = "0" }
-                out.append(ch)
+                out.append(".")
             }
         }
         let parts = out.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
         let whole = String(parts.first ?? "").prefix(9)
+        let group = AmountText.groupingSeparator
         var grouped = ""
         for (i, ch) in whole.enumerated() {
-            if i > 0 && (whole.count - i) % 3 == 0 { grouped.append(",") }
+            if i > 0 && (whole.count - i) % 3 == 0 { grouped.append(group) }
             grouped.append(ch)
         }
-        return parts.count > 1 ? grouped + "." + String(parts[1]) : grouped
+        return parts.count > 1 ? grouped + String(dot) + String(parts[1]) : grouped
     }
 
     private struct LastPair: Codable {
@@ -790,6 +808,7 @@ struct EntryView: View {
                                 .background(p.chip, in: .capsule)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityHint("Uses this as the note")
                     }
                 }
                 .padding(.horizontal, 2)
@@ -824,7 +843,7 @@ struct EntryView: View {
         applyDefaults()
         if r.hasAmount {
             let c = r.centavos
-            amountText = Self.sanitize(c % 100 == 0 ? String(c / 100) : String(format: "%.2f", Double(c) / 100))
+            amountText = Self.sanitize(AmountText.editable(c))
         }
         date = r.date
         note = r.note
@@ -902,7 +921,7 @@ struct EntryView: View {
             kind = e.kind
         }
         let c = e.amountCentavos
-        amountText = Self.sanitize(c % 100 == 0 ? String(c / 100) : String(format: "%.2f", Double(c) / 100))
+        amountText = Self.sanitize(AmountText.editable(c))
         note = e.note
         showNote = !e.note.isEmpty
         // A repeated entry is a new purchase: it doesn't take the old receipt.
@@ -960,8 +979,7 @@ struct EntryView: View {
             return
         }
 
-        let peso = (Double(amount) / 100).formatted(.number.precision(.fractionLength(2)))
-        withAnimation(.spring(response: 0.35)) { toast = "Saved ₱\(peso) · ready for the next one" }
+        withAnimation(.spring(response: 0.35)) { toast = "Saved \(Money.peso(amount)) · ready for the next one" }
         amountText = ""
         note = ""
         showNote = false

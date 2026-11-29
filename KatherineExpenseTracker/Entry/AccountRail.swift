@@ -154,10 +154,11 @@ struct AccountRail: View {
                             } label: {
                                 AccountTile(name: a.name, last4: a.last4, colorHex: a.colorHex, selected: on,
                                             balance: a.isPayee ? nil : a.balanceCentavos, isCredit: a.kind == .credit,
-                                            loanStatus: a.isLoan ? a.loanStatus : nil)
+                                            loanStatus: a.isLoan ? a.loanStatus : nil,
+                                            owner: ["Mine", "Others", "Payees", "Loans"].contains(g.label) ? nil : g.label)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(["Mine", "Others", "Payees"].contains(g.label) ? a.name : "\(g.label)'s \(a.name)")
+                            .accessibilityHint(on ? "Clears the selection" : "")
                             .accessibilityAddTraits(on ? .isSelected : [])
                         }
                     }

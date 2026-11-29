@@ -30,6 +30,8 @@ struct SwipeToDelete<Content: View>: View {
             .buttonStyle(.plain)
             .opacity(offset < 0 ? 1 : 0)
             .accessibilityLabel("Delete")
+            // VoiceOver deletes through the row's Delete action instead; the hidden button would be a stray stop.
+            .accessibilityHidden(offset >= 0)
 
             content
                 .contentShape(.rect)
