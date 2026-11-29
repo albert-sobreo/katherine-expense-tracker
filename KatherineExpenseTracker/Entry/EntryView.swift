@@ -140,7 +140,6 @@ struct EntryView: View {
                         formChoice = .init(person: nil, payee: kind == .expense)
                     }
                     if let name = newPayeeName, kind == .expense, toID == nil { newPayeeHint(name, p) }
-                    if kind == .expense { categoryRow(p) }
                     if let person = loanOther?.owner { loanToggle(person, p).id("loanToggle") }
                     extras(p)
                 }
@@ -286,11 +285,20 @@ struct EntryView: View {
         let dark = scheme == .dark
         let size = amountSize
         return VStack(spacing: 6) {
-            Text(kind.rawValue.uppercased())
-                .font(.outfit(11, .semibold))
-                .tracking(1.8)
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Text(kind.rawValue.uppercased())
+                    .font(.outfit(11, .semibold))
+                    .tracking(1.8)
+                    .foregroundStyle(.white.opacity(0.6))
+                Spacer()
+                if kind == .expense, let from = categoryFrom, categoryKey != nil {
+                    Text("Category from \(from)")
+                        .font(.outfit(11, .medium))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .lineLimit(1)
+                        .transition(.opacity)
+                }
+            }
 
             ZStack {
                 Text("₱")
@@ -326,6 +334,8 @@ struct EntryView: View {
             }
             .frame(height: 110)
             .animation(.easeOut(duration: 0.1), value: size)
+
+            if kind == .expense { categoryChips }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
@@ -484,51 +494,33 @@ struct EntryView: View {
         .background(p.chip, in: .rect(cornerRadius: 16))
     }
 
-    /// What the expense was for, as one row of pill chips. Optional; tap the picked one again to clear it.
+    /// What the expense was for: one scroll of pill chips along the bottom of the amount card.
+    /// Optional; tap the picked one again to clear it. Picking a payee fills it in from that payee.
     @ViewBuilder
-    private func categoryRow(_ p: Palette) -> some View {
+    private var categoryChips: some View {
         if !categories.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    SectionLabel("Category")
-                    Spacer()
-                    Text(categoryHint)
-                        .font(.outfit(12, .medium))
-                        .foregroundStyle(p.muted)
-                        .lineLimit(1)
-                        .contentTransition(.opacity)
-                }
-                .padding(.horizontal, 4)
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(categories) { c in
-                                categoryChip(c, on: c.key == categoryKey, p).id(c.key)
-                            }
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        ForEach(categories) { c in
+                            categoryChip(c, on: c.key == categoryKey).id(c.key)
                         }
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 2)
                     }
-                    .scrollIndicators(.hidden)
-                    .padding(.horizontal, -4)
-                    .onChange(of: categoryKey) { _, new in
-                        // A category filled in from the payee may sit off screen: bring it into view.
-                        guard let new else { return }
-                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(new, anchor: .center) }
-                    }
+                    .padding(.horizontal, 2)
+                }
+                .scrollIndicators(.hidden)
+                .onChange(of: categoryKey) { _, new in
+                    // A category filled in from the payee may sit off screen: bring it into view.
+                    guard let new else { return }
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(new, anchor: .center) }
                 }
             }
             .transition(.opacity)
         }
     }
 
-    /// Right side of the Category label: where it came from, or that it's optional.
-    private var categoryHint: String {
-        guard categoryKey != nil else { return "Optional" }
-        return categoryFrom.map { "Picked from \($0)" } ?? ""
-    }
-
-    private func categoryChip(_ c: SpendCategory, on: Bool, _ p: Palette) -> some View {
+    /// White on the dark amount card; the picked one turns white with dark text.
+    private func categoryChip(_ c: SpendCategory, on: Bool) -> some View {
         Button {
             categoryTouched = true
             withAnimation(.easeOut(duration: 0.15)) {
@@ -536,17 +528,19 @@ struct EntryView: View {
                 categoryFrom = nil
             }
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: c.symbol).font(.system(size: 13, weight: .semibold))
-                Text(c.name).font(.outfit(14, .medium)).lineLimit(1)
+            HStack(spacing: 5) {
+                Image(systemName: c.symbol).font(.system(size: 12, weight: .semibold))
+                Text(c.name).font(.outfit(13, .medium)).lineLimit(1)
             }
-            .padding(.horizontal, 13)
-            .frame(height: 36)
-            .foregroundStyle(on ? p.bg : p.fg)
-            .background(on ? p.fg : p.chip, in: .capsule)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .foregroundStyle(on ? Color(hex: "#1D161E") : Color.white.opacity(0.85))
+            .background(on ? Color.white : Color.white.opacity(0.1), in: .capsule)
+            .overlay(Capsule().strokeBorder(Color.white.opacity(on ? 0 : 0.12), lineWidth: 1))
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Category \(c.name)")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
