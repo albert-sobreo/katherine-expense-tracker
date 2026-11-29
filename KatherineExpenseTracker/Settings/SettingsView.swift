@@ -2,14 +2,19 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// The things rarely touched: accounts, Home accounts, budget, recurring entries, people, CSV, and backup and restore.
+/// The things rarely touched: accounts, Home accounts, budget, recurring entries, categories, privacy, people, CSV, backup and restore, and help.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.modelContext) private var context
+    @Environment(\.openURL) private var openURL
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Entry.date) private var entries: [Entry]
+    @Query(sort: \SpendCategory.sortOrder) private var categories: [SpendCategory]
     @AppStorage(Budget.key) private var budget = 0
+    @AppStorage(AppLock.key) private var appLock = false
+    @AppStorage(AppLock.delayKey) private var lockDelay = 0
+    @AppStorage(AppLock.hideAmountsKey) private var hideAmounts = false
 
     @State private var showBudget = false
     @State private var showRecurring = false
@@ -17,6 +22,9 @@ struct SettingsView: View {
     @State private var showAccounts = false
     @State private var addingPerson = false
     @State private var showHomeAccounts = false
+    @State private var editingCategory: SpendCategory?
+    @State private var addingCategory = false
+    @State private var showCategories = false
     @Query private var allAccounts: [Account]
     @State private var editingPerson: Person?
     @State private var showImporter = false
@@ -65,6 +73,28 @@ struct SettingsView: View {
                         }
                     }
 
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            SectionLabel("Categories")
+                            Spacer()
+                            Button("Edit") { showCategories = true }
+                                .buttonStyle(.plain)
+                                .font(.outfit(13, .medium))
+                        }
+                        .padding(.horizontal, 4)
+                        CategoryChips(categories: categories, onEdit: { editingCategory = $0 }, onAdd: { addingCategory = true })
+                    }
+
+                    group("Privacy", p) {
+                        lockRow(p)
+                        if appLock {
+                            divider(p)
+                            lockAfterRow(p)
+                        }
+                        divider(p)
+                        toggleRow("Hide amounts on Home", "eye.slash", sub: "Blanks out totals, balances and entries", isOn: $hideAmounts, p)
+                    }
+
                     group("People", p) {
                         row("Add person", "person.badge.plus", sub: "Someone whose accounts you handle, like your brother", p) {
                             addingPerson = true
@@ -79,13 +109,13 @@ struct SettingsView: View {
                     }
 
                     group("Data", p) {
-                        row("Import from CSV", "square.and.arrow.down", sub: "Date, Type, Amount, From, To, Note", p) {
+                        row("Import from CSV", "square.and.arrow.down", sub: "Date, Type, Amount, From, To, Note, Category", p) {
                             showImporter = true
                         }
                         divider(p)
                         row("Export to CSV", "square.and.arrow.up",
                             sub: "\(entries.count) \(entries.count == 1 ? "entry" : "entries"), opens in Excel", p) {
-                            exportDoc = CSVDocument(text: CSV.export(entries))
+                            exportDoc = CSVDocument(text: CSV.export(entries, categories: categories))
                             showExporter = true
                         }
                     }
@@ -100,6 +130,16 @@ struct SettingsView: View {
                         divider(p)
                         row("Restore from backup", "arrow.counterclockwise", sub: "Replaces everything in the app with the file", p) {
                             showBackupImporter = true
+                        }
+                    }
+
+                    group("About", p) {
+                        row("Help and support", "questionmark.circle", sub: "Common questions and how to reach us", p) {
+                            openURL(Links.support)
+                        }
+                        divider(p)
+                        row("Privacy policy", "hand.raised", sub: "Your data stays on your devices and your iCloud", p) {
+                            openURL(Links.privacy)
                         }
                     }
                 }
@@ -152,6 +192,9 @@ struct SettingsView: View {
                 .presentationDragIndicator(.visible)
         }
         .sheet(item: $editingPerson) { PersonEditSheet(person: $0) }
+        .sheet(item: $editingCategory) { CategoryForm(editing: $0) }
+        .sheet(isPresented: $addingCategory) { CategoryForm() }
+        .sheet(isPresented: $showCategories) { CategoriesSheet() }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             guard case .success(let url) = result else { return }
             let scoped = url.startAccessingSecurityScopedResource()
@@ -206,6 +249,66 @@ struct SettingsView: View {
         Rectangle().fill(p.chip).frame(height: 1).padding(.leading, 48)
     }
 
+    /// App lock switch. Turning it on or off asks for Face ID first (AppLock.setEnabled).
+    private func lockRow(_ p: Palette) -> some View {
+        let available = AppLock.isAvailable
+        let method = AppLock.methodName
+        let title = method.hasPrefix("your") ? "Lock with passcode" : "Lock with \(method)"
+        return toggleRow(title, AppLock.methodIcon,
+                         sub: available ? "Ask for \(method) to open the app" : "Set a passcode on this device first",
+                         isOn: Binding(get: { appLock }, set: { on in
+                             Task { await AppLock.shared.setEnabled(on) }
+                         }), p)
+            .disabled(!available)
+            .opacity(available ? 1 : 0.5)
+    }
+
+    /// How long the app can be away before it locks again.
+    private func lockAfterRow(_ p: Palette) -> some View {
+        Menu {
+            Picker("Lock after", selection: $lockDelay) {
+                ForEach(AppLock.delays, id: \.seconds) { Text($0.label).tag($0.seconds) }
+            }
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "timer")
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 20)
+                Text("Lock after").font(.outfit(15, .semibold))
+                Spacer()
+                Text(AppLock.delayLabel(lockDelay))
+                    .font(.outfit(14)).foregroundStyle(p.muted)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(p.muted)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 60)
+            .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .foregroundStyle(p.fg)
+    }
+
+    private func toggleRow(_ title: String, _ icon: String, sub: String, isOn: Binding<Bool>, _ p: Palette) -> some View {
+        Toggle(isOn: isOn) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(.outfit(15, .semibold))
+                    Text(sub).font(.outfit(12)).foregroundStyle(p.muted)
+                }
+            }
+        }
+        .toggleStyle(.app)
+        .padding(.horizontal, 14)
+        .frame(height: 60)
+    }
+
     private func row(_ title: String, _ icon: String, sub: String, _ p: Palette, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
@@ -227,4 +330,10 @@ struct SettingsView: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+/// The public pages in the repo's docs/ folder, served by GitHub Pages. Also listed in App Store Connect.
+enum Links {
+    static let support = URL(string: "https://albert-sobreo.github.io/katherine-expense-tracker/")!
+    static let privacy = URL(string: "https://albert-sobreo.github.io/katherine-expense-tracker/privacy.html")!
 }

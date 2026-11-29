@@ -22,6 +22,10 @@ final class Entry {
     /// Transfers only: this money was lent or borrowed between Kath and the other account's owner.
     /// It shows on the Loans screen under that person.
     var isLoan: Bool = false
+    /// Expenses only: the SpendCategory key of what it was for. Empty means none picked.
+    var categoryKey: String = ""
+    /// Optional photo of the receipt, as a shrunk JPEG. Stored outside the database file and synced by iCloud as an asset.
+    @Attribute(.externalStorage) var receipt: Data?
     var createdAt: Date = Date()
 
     var from: Account?

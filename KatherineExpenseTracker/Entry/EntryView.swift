@@ -23,11 +23,17 @@ struct EntryView: View {
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Account.sortOrder) private var accounts: [Account]
     @Query(sort: \Entry.date, order: .reverse) private var pastEntries: [Entry]
+    @Query(sort: \SpendCategory.sortOrder) private var categories: [SpendCategory]
 
     @State private var kind: EntryKind = .expense
     @State private var amountText = ""
     @State private var note = ""
     @State private var showNote = false
+    /// Optional receipt photo, already shrunk to JPEG.
+    @State private var receipt: Data?
+    @State private var choosingPhoto = false
+    @State private var shootingPhoto = false
+    @State private var viewingReceipt = false
     @State private var fromID: PersistentIdentifier?
     @State private var toID: PersistentIdentifier?
     @State private var date = Date.now
@@ -46,6 +52,12 @@ struct EntryView: View {
     @State private var showWheel = false
     /// Transfer between Kath and someone else's account: lent or borrowed, shown on the Loans screen.
     @State private var isLoan = false
+    /// Expenses only: the key of the category it was for. Filled from the payee's usual category when a payee is picked.
+    @State private var categoryKey: String?
+    /// Picked by hand (or opened with an entry): the payee no longer fills the category in.
+    @State private var categoryTouched = false
+    /// The payee the category was filled in from, for "Picked from Meralco".
+    @State private var categoryFrom: String?
     /// From a link whose payee isn't in your list yet: added as a payee when you save.
     @State private var newPayeeName: String?
     @AppStorage(LinkedMethods.storageKey) private var linkedMethodsJSON = ""
@@ -139,10 +151,9 @@ struct EntryView: View {
                         formChoice = .init(person: nil, payee: kind == .expense)
                     }
                     if let name = newPayeeName, kind == .expense, toID == nil { newPayeeHint(name, p) }
+                    if kind == .expense { categoryRow(p) }
                     if let person = loanOther?.owner { loanToggle(person, p).id("loanToggle") }
-                    if canRepeat {
-                        HStack(spacing: 8) { repeatTile(p) }
-                    }
+                    extras(p)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -191,6 +202,14 @@ struct EntryView: View {
             }
         }
         .sheet(item: $formChoice) { choice in AccountForm(owner: choice.person, payee: choice.payee) }
+        .receiptPicker($receipt, choosing: $choosingPhoto, shooting: $shootingPhoto)
+        .sheet(isPresented: $viewingReceipt) {
+            if let receipt {
+                ReceiptViewer(data: receipt,
+                              onReplace: { addReceipt() },
+                              onRemove: { withAnimation { self.receipt = nil } })
+            }
+        }
         .onAppear {
             if let editing {
                 load(editing)
@@ -217,6 +236,14 @@ struct EntryView: View {
         .onChange(of: toID) { _, id in
             // Lending to someone from Expense: loans move money, they aren't spending.
             if kind == .expense, account(id)?.isLoan == true { switchToTransfer() }
+            // A payee you've used before brings its category along, so most expenses need no extra tap.
+            if kind == .expense, !categoryTouched, let payee = account(id), let usual = payee.usualCategoryKey,
+               categories.contains(where: { $0.key == usual }) {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    categoryKey = usual
+                    categoryFrom = payee.name
+                }
+            }
         }
         .onChange(of: fromID) { _, id in
             // Borrowing or a payback from Income: same, it's a Transfer.
@@ -315,43 +342,10 @@ struct EntryView: View {
             }
             .frame(height: 110)
             .animation(.easeOut(duration: 0.1), value: size)
-
-            if showNote {
-                TextField("", text: $note, prompt: Text("Note").foregroundStyle(.white.opacity(0.4)))
-                    .focused($noteFocused)
-                    .font(.outfit(14))
-                    .foregroundStyle(.white)
-                    .tint(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 14).frame(height: 34)
-                    .background(.white.opacity(0.1), in: .capsule)
-                noteChips
-            } else {
-                // Add note, with past notes right beside it so one tap sets a note.
-                HStack(spacing: 6) {
-                Button {
-                    withAnimation { showNote = true }
-                    // Focus once the field exists, so she can type right away.
-                    Task {
-                        try? await Task.sleep(for: .milliseconds(60))
-                        noteFocused = true
-                    }
-                } label: {
-                    Label("Add note", systemImage: "text.bubble")
-                        .font(.outfit(12, .semibold))
-                        .foregroundStyle(.white.opacity(0.75))
-                        .padding(.horizontal, 14).frame(height: 30)
-                        .background(.white.opacity(0.1), in: .capsule)
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                noteChips
-                }
-            }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 16)
-        .frame(minHeight: 196)
+        .frame(minHeight: 150)
         .background {
             ZStack {
                 Color(hex: "#1D161E")
@@ -364,6 +358,118 @@ struct EntryView: View {
         }
         .contentShape(.rect)
         .onTapGesture { amountFocused = true }
+    }
+
+    /// Optional extras under the rails, as equal tiles: Note, Receipt, and Repeat on new entries.
+    /// The note field opens under the tiles; when editing, the receipt shows as a large photo card.
+    private func extras(_ p: Palette) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                noteTile(p)
+                receiptTile(p)
+                if canRepeat { repeatTile(p) }
+            }
+            if showNote {
+                TextField("", text: $note, prompt: Text("Note").foregroundStyle(p.muted))
+                    .focused($noteFocused)
+                    .font(.outfit(15))
+                    .padding(.horizontal, 16).frame(height: 48)
+                    .background(p.card, in: .rect(cornerRadius: 16))
+                    .submitLabel(.done)
+                    .onSubmit { noteFocused = false }
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                noteChips(p)
+            }
+            if editing != nil, let receipt {
+                ReceiptCard(data: receipt, onOpen: { viewingReceipt = true }, onReplace: { addReceipt(now: true) })
+                    .padding(.top, 6)
+                    .transition(.opacity)
+            }
+        }
+    }
+
+    private func noteTile(_ p: Palette) -> some View {
+        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return Button {
+            withAnimation(.easeOut(duration: 0.2)) { showNote.toggle() }
+            if showNote {
+                // Focus once the field exists, so typing can start right away.
+                Task {
+                    try? await Task.sleep(for: .milliseconds(60))
+                    noteFocused = true
+                }
+            } else {
+                noteFocused = false
+            }
+        } label: {
+            Group {
+                if text.isEmpty {
+                    VStack(spacing: 4) {
+                        Image(systemName: "pencil").font(.system(size: 18, weight: .medium))
+                        Text("Note").font(.outfit(12, .medium))
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Note").font(.outfit(12, .semibold))
+                        Text(text).font(.outfit(12)).opacity(0.7).lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .modifier(ExtraTile(on: !text.isEmpty, p: p))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(text.isEmpty ? "Add note" : "Note: \(text)")
+    }
+
+    @ViewBuilder
+    private func receiptTile(_ p: Palette) -> some View {
+        if let receipt {
+            Button { viewingReceipt = true } label: {
+                HStack(spacing: 10) {
+                    ReceiptImage(data: receipt, maxPixels: 140)
+                        .frame(width: 34, height: 44)
+                        .clipShape(.rect(cornerRadius: 6))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Receipt").font(.outfit(12, .semibold))
+                        Text("Attached").font(.outfit(12)).opacity(0.7)
+                    }
+                }
+                .modifier(ExtraTile(on: true, p: p))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Receipt attached")
+            .transition(.opacity)
+        } else {
+            let label = VStack(spacing: 4) {
+                Image(systemName: "camera").font(.system(size: 18, weight: .medium))
+                Text("Receipt").font(.outfit(12, .medium))
+            }
+            .modifier(ExtraTile(on: false, p: p))
+            if Receipt.canTakePhoto {
+                Menu {
+                    Button("Take photo", systemImage: "camera") { shootingPhoto = true }
+                    Button("Choose photo", systemImage: "photo.on.rectangle") { choosingPhoto = true }
+                } label: { label }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add receipt photo")
+            } else {
+                Button { choosingPhoto = true } label: { label }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Add receipt photo")
+            }
+        }
+    }
+
+    /// Camera when there is one, else the photo library.
+    private func addReceipt(now: Bool = false) {
+        Task {
+            // From the viewer: let it finish closing before the next sheet opens.
+            if !now { try? await Task.sleep(for: .milliseconds(350)) }
+            if Receipt.canTakePhoto { shootingPhoto = true } else { choosingPhoto = true }
+        }
     }
 
     private func kindSwitch(_ p: Palette) -> some View {
@@ -393,6 +499,72 @@ struct EntryView: View {
         }
         .padding(4)
         .background(p.chip, in: .rect(cornerRadius: 16))
+    }
+
+    /// What the expense was for, as one row of pill chips. Optional; tap the picked one again to clear it.
+    @ViewBuilder
+    private func categoryRow(_ p: Palette) -> some View {
+        if !categories.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    SectionLabel("Category")
+                    Spacer()
+                    Text(categoryHint)
+                        .font(.outfit(12, .medium))
+                        .foregroundStyle(p.muted)
+                        .lineLimit(1)
+                        .contentTransition(.opacity)
+                }
+                .padding(.horizontal, 4)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(categories) { c in
+                                categoryChip(c, on: c.key == categoryKey, p).id(c.key)
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                    }
+                    .scrollIndicators(.hidden)
+                    .padding(.horizontal, -4)
+                    .onChange(of: categoryKey) { _, new in
+                        // A category filled in from the payee may sit off screen: bring it into view.
+                        guard let new else { return }
+                        withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(new, anchor: .center) }
+                    }
+                }
+            }
+            .transition(.opacity)
+        }
+    }
+
+    /// Right side of the Category label: where it came from, or that it's optional.
+    private var categoryHint: String {
+        guard categoryKey != nil else { return "Optional" }
+        return categoryFrom.map { "Picked from \($0)" } ?? ""
+    }
+
+    private func categoryChip(_ c: SpendCategory, on: Bool, _ p: Palette) -> some View {
+        Button {
+            categoryTouched = true
+            withAnimation(.easeOut(duration: 0.15)) {
+                categoryKey = on ? nil : c.key
+                categoryFrom = nil
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: c.symbol).font(.system(size: 13, weight: .semibold))
+                Text(c.name).font(.outfit(14, .medium)).lineLimit(1)
+            }
+            .padding(.horizontal, 13)
+            .frame(height: 36)
+            .foregroundStyle(on ? p.bg : p.fg)
+            .background(on ? p.fg : p.chip, in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     /// Today / Yesterday / a picked date as chips. The wheel opens only for other days.
@@ -654,9 +826,9 @@ struct EntryView: View {
             .map(\.key)
     }
 
-    /// Past notes as tap-to-fill chips: beside Add note, then under the note field once it is open.
+    /// Past notes as tap-to-fill chips under the note field.
     @ViewBuilder
-    private var noteChips: some View {
+    private func noteChips(_ p: Palette) -> some View {
         let list = noteSuggestions
         if !list.isEmpty {
             ScrollView(.horizontal) {
@@ -665,15 +837,13 @@ struct EntryView: View {
                         Button {
                             note = text
                             noteFocused = false
-                            if !showNote { withAnimation { showNote = true } }
                         } label: {
                             Text(text)
-                                .font(.outfit(12, .medium))
+                                .font(.outfit(13, .medium))
                                 .lineLimit(1)
-                                .foregroundStyle(.white.opacity(0.85))
-                                .padding(.horizontal, 12).frame(height: 28)
-                                .background(.white.opacity(0.08), in: .capsule)
-                                .overlay(Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1))
+                                .foregroundStyle(p.fg)
+                                .padding(.horizontal, 13).frame(height: 32)
+                                .background(p.chip, in: .capsule)
                         }
                         .buttonStyle(.plain)
                     }
@@ -756,13 +926,19 @@ struct EntryView: View {
         return a
     }
 
+    /// The payee keeps the category just used, and fills it in next time.
+    private func rememberCategory(for payee: Account?) {
+        guard let payee, payee.isPayee, let categoryKey else { return }
+        if payee.defaultCategoryKey != categoryKey { payee.defaultCategoryKey = categoryKey }
+    }
+
     private func account(_ id: PersistentIdentifier?) -> Account? {
         guard let id else { return nil }
         return accounts.first { $0.persistentModelID == id }
     }
 
     private var fingerprint: String {
-        [String(describing: kind), String(isLoan), amountText, note, fromID.map { "\($0)" } ?? "", toID.map { "\($0)" } ?? "",
+        [String(describing: kind), String(isLoan), categoryKey ?? "", amountText, note, String(receipt?.count ?? -1), fromID.map { "\($0)" } ?? "", toID.map { "\($0)" } ?? "",
          String(date.timeIntervalSinceReferenceDate)].joined(separator: "|")
     }
 
@@ -770,7 +946,7 @@ struct EntryView: View {
     private var dirty: Bool {
         // After Save & new, a repeated entry is a fresh blank one too.
         if editing == nil && recurring == nil && (template == nil || savedCount > 0) {
-            return !amountText.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return !amountText.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || receipt != nil
         }
         return baseline != nil && fingerprint != baseline
     }
@@ -778,6 +954,11 @@ struct EntryView: View {
     /// Fills the screen from the entry being edited.
     private func load(_ e: Entry) {
         fillFields(kind: e.kind, centavos: e.amountCentavos, note: e.note, from: e.from, to: e.to, date: e.date, isLoan: e.isLoan)
+        // A repeated entry is a new purchase: it doesn't take the old receipt.
+        receipt = e === editing ? e.receipt : nil
+        // An older expense with no category shows its payee's usual one, the same one Analytics counts it under.
+        categoryKey = e.effectiveCategoryKey
+        categoryTouched = true
     }
 
     /// Fills the screen from a due recurring entry, dated its next due date.
@@ -809,7 +990,10 @@ struct EntryView: View {
             editing.from = account(fromID)
             editing.to = account(toID)
             editing.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            if editing.receipt != receipt { editing.receipt = receipt }
             editing.isLoan = isLoan && loanOther != nil
+            editing.categoryKey = kind == .expense ? (categoryKey ?? "") : ""
+            if kind == .expense { rememberCategory(for: editing.to) }
             try? context.save()
             dismiss()
             return
@@ -828,9 +1012,12 @@ struct EntryView: View {
         let loan = isLoan && loanOther != nil
         // Repeat with a date after today only sets it up: the first one comes on that day.
         let startsLater = canRepeat && repeatFrequency != nil && Calendar.current.startOfDay(for: date) > Calendar.current.startOfDay(for: .now)
+        if kind == .expense { rememberCategory(for: payee) }
         if !startsLater {
             let entry = Entry(amountCentavos: amount, kind: kind, date: date, from: account(fromID), to: payee, note: trimmed)
             entry.isLoan = loan
+            if kind == .expense { entry.categoryKey = categoryKey ?? "" }
+            entry.receipt = receipt
             context.insert(entry)
         }
         if let recurring {
@@ -867,7 +1054,13 @@ struct EntryView: View {
         amountText = ""
         note = ""
         showNote = false
-        if kind == .expense { toID = nil }
+        receipt = nil
+        if kind == .expense {
+            toID = nil
+            categoryKey = nil
+            categoryFrom = nil
+            categoryTouched = false
+        }
         if kind == .income { fromID = nil }
         amountFocused = true
         Task {
@@ -879,5 +1072,20 @@ struct EntryView: View {
 
 #Preview {
     EntryView()
-        .modelContainer(for: [Person.self, Account.self, Entry.self], inMemory: true)
+        .modelContainer(for: [Person.self, Account.self, Entry.self, SpendCategory.self], inMemory: true)
+}
+
+/// One of the equal tiles above Save: light card, or dark once it holds something.
+private struct ExtraTile: ViewModifier {
+    let on: Bool
+    let p: Palette
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(on ? p.bg : p.fg)
+            .frame(maxWidth: .infinity)
+            .frame(height: 64)
+            .background(on ? p.fg : p.card, in: .rect(cornerRadius: 16))
+            .contentShape(.rect(cornerRadius: 16))
+    }
 }

@@ -10,6 +10,7 @@ struct HomeView: View {
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Account.sortOrder) private var accounts: [Account]
     @Query(sort: \Entry.date, order: .reverse) private var entries: [Entry]
+    @Query(sort: \SpendCategory.sortOrder) private var categories: [SpendCategory]
 
     @State private var month = HomeView.startOfMonth(.now)
     @State private var showSetup = false
@@ -24,9 +25,11 @@ struct HomeView: View {
     @State private var showBudget = false
     @State private var showLoans = false
     @State private var showSettings = false
+    @State private var showSearch = false
     @State private var repeating: Entry?
     @State private var viewingLoan: LoanLine.Ref?
     @AppStorage(Budget.key) private var budget = 0
+    @AppStorage(AppLock.hideAmountsKey) private var hideAmounts = false
     @Environment(\.openDetail) private var openDetail
     @Environment(\.detailRoute) private var detailRoute
 
@@ -183,6 +186,8 @@ struct HomeView: View {
             // Keep the Home Screen widget's numbers current.
             WidgetSnapshot.make(entries: entries, accounts: accounts, budget: budget).save()
         }
+        // Settings > Privacy > Hide amounts on Home. Set before the sheets so they show real numbers.
+        .environment(\.hidesAmounts, hideAmounts)
         // Auto recurring entries log themselves on their day: on open, and each time the app comes back.
         .task { Recurring.logAutoDue(in: context) }
         .onChange(of: scenePhase) { _, phase in
@@ -215,6 +220,7 @@ struct HomeView: View {
         .sheet(item: $viewingAccount) { EntriesView(account: $0) }
         .sheet(isPresented: $showLoans) { LoansView() }
         .sheet(item: $repeating) { EntryView(template: $0) }
+        .sheet(isPresented: $showSearch) { SearchView() }
         #else
         .sheet(item: $editingEntry) { entry in EntryView(editing: entry).frame(minWidth: 420, minHeight: 760) }
         .sheet(isPresented: $showSheet) { EntriesView(month: month).frame(minWidth: 420, minHeight: 760) }
@@ -223,6 +229,7 @@ struct HomeView: View {
         .sheet(isPresented: $showLoans) { LoansView().frame(minWidth: 420, minHeight: 760) }
         .sheet(item: $repeating) { EntryView(template: $0).frame(minWidth: 420, minHeight: 760) }
         .sheet(isPresented: $showEntry) { EntryView().frame(minWidth: 420, minHeight: 760) }
+        .sheet(isPresented: $showSearch) { SearchView().frame(minWidth: 420, minHeight: 760) }
         #endif
     }
 
@@ -246,6 +253,9 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Month, \(month.formatted(.dateTime.month(.wide).year()))")
             Spacer()
+            circleButton("magnifyingglass", p) { showSearch = true }
+                .accessibilityLabel("Search entries")
+                .keyboardShortcut("f", modifiers: .command)
             circleButton("tablecells", active: showingEntries, p, action: openEntries)
                 .accessibilityLabel("Spreadsheet view")
             circleButton("chart.bar", active: showingAnalytics, p, action: openAnalytics)
@@ -278,6 +288,7 @@ struct HomeView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 8)
                 Text(Money.number(t.expense))
+                    .privateAmount()
                     .font(.barlow(84))
                     .monospacedDigit()
                     .lineLimit(1)
@@ -301,6 +312,13 @@ struct HomeView: View {
         .padding(.horizontal, 16)
     }
 
+    /// Days left in this month, today included.
+    private var daysLeftInMonth: Int? {
+        let cal = Calendar.current
+        guard let range = cal.range(of: .day, in: .month, for: .now) else { return nil }
+        return max(range.count - cal.component(.day, from: .now) + 1, 1)
+    }
+
     /// Progress toward the monthly budget, or a small link to set one.
     @ViewBuilder
     private func budgetBar(spent: Int, _ p: Palette) -> some View {
@@ -320,12 +338,22 @@ struct HomeView: View {
                     .frame(height: 6)
                     HStack {
                         Text(over ? "\(Money.peso(spent - budget)) OVER" : "\(Money.peso(budget - spent)) LEFT")
+                            .privateAmount()
                             .font(.outfit(11, .semibold)).tracking(1.4)
                             .foregroundStyle(over ? rose : p.fg)
                         Spacer()
-                        Text("BUDGET \(Money.peso(budget))")
-                            .font(.outfit(11, .semibold)).tracking(1.4)
-                            .foregroundStyle(p.muted)
+                        if !over, isThisMonth, let days = daysLeftInMonth {
+                            // What you can still spend each day, today included, to stay within budget.
+                            Text("\(Money.peso((budget - spent) / days)) A DAY · \(days) \(days == 1 ? "DAY" : "DAYS")")
+                                .privateAmount()
+                                .font(.outfit(11, .semibold)).tracking(1.4)
+                                .foregroundStyle(p.muted)
+                        } else {
+                            Text("BUDGET \(Money.peso(budget))")
+                                .privateAmount()
+                                .font(.outfit(11, .semibold)).tracking(1.4)
+                                .foregroundStyle(p.muted)
+                        }
                     }
                 }
                 .contentShape(.rect)
@@ -354,6 +382,7 @@ struct HomeView: View {
                 .font(.outfit(10, .semibold)).tracking(1.6)
                 .foregroundStyle(p.muted)
             Text(value)
+                .privateAmount()
                 .font(.barlow(22))
                 .monospacedDigit()
                 .foregroundStyle(color ?? p.fg)
@@ -408,6 +437,7 @@ struct HomeView: View {
                 .accessibilityLabel("Accounts")
                 Spacer()
                 Text(Money.peso(total))
+                    .privateAmount()
                     .font(.barlow(16))
                     .monospacedDigit()
                     .contentTransition(.numericText())
@@ -479,7 +509,7 @@ struct HomeView: View {
     private func loanStat(_ label: String, _ value: Int, _ p: Palette) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(label).font(.outfit(13)).foregroundStyle(p.muted)
-            Text(Money.peso(value)).font(.barlow(16)).monospacedDigit()
+            Text(Money.peso(value)).font(.barlow(16)).monospacedDigit().privateAmount()
         }
     }
 
@@ -527,7 +557,7 @@ struct HomeView: View {
                     HStack {
                         Text(dayLabel(day.id))
                         Spacer()
-                        Text(Money.peso(dayTotal(day.entries), signed: true)).font(.barlow(14))
+                        Text(Money.peso(dayTotal(day.entries), signed: true)).font(.barlow(14)).privateAmount()
                     }
                     .font(.outfit(12, .semibold))
                     .foregroundStyle(p.muted)
@@ -550,18 +580,22 @@ struct HomeView: View {
     }
 
     private func row(_ e: Entry, _ p: Palette) -> some View {
-        // Expenses take the color of the account paid from; income the payer's, transfers the destination's.
+        // Expenses take the payee's color (the account paid from when there's no payee),
+        // income the payer's, transfers the destination's. The category icon sits on top.
         let other: Account? = switch e.kind {
-        case .expense: e.from ?? e.to
+        case .expense: e.to ?? e.from
         case .income: e.from
         case .transfer: e.to
         }
+        let category = e.category(in: categories)
+        let squareHex = other?.colorHex ?? "#3F3F46"
         let title: String
         let sub: String
         switch e.kind {
         case .expense:
             title = e.to?.name ?? (e.note.isEmpty ? "Expense" : e.note)
-            sub = "From \(describe(e.from))"
+            // "Utilities · GCash •• 4821" when it has a category.
+            sub = category.map { "\($0.name) · \(describe(e.from))" } ?? "From \(describe(e.from))"
         case .income:
             title = e.from?.name ?? (e.note.isEmpty ? "Income" : e.note)
             sub = "Into \(describe(e.to))"
@@ -577,14 +611,30 @@ struct HomeView: View {
         }
         return HStack(spacing: 12) {
             RoundedRectangle(cornerRadius: 11)
-                .fill(Color(hex: other?.colorHex ?? "#3F3F46"))
+                .fill(Color(hex: squareHex))
                 .frame(width: 34, height: 34)
+                .overlay {
+                    if let category {
+                        Image(systemName: category.symbol)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Color.tileText(hex: squareHex))
+                    }
+                }
             VStack(alignment: .leading, spacing: 1) {
-                Text(title).font(.outfit(15, .semibold)).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(title).font(.outfit(15, .semibold)).lineLimit(1)
+                    if e.receipt != nil {
+                        Image(systemName: "paperclip")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(p.muted)
+                            .accessibilityLabel("Has receipt")
+                    }
+                }
                 Text(sub + note).font(.outfit(12)).foregroundStyle(p.muted).lineLimit(1)
             }
             Spacer(minLength: 8)
             Text(amount)
+                .privateAmount()
                 .font(.barlow(20))
                 .monospacedDigit()
                 .foregroundStyle(e.kind == .transfer ? p.muted : p.fg)
@@ -633,5 +683,5 @@ struct HomeView: View {
 
 #Preview {
     HomeView()
-        .modelContainer(for: [Person.self, Account.self, Entry.self], inMemory: true)
+        .modelContainer(for: [Person.self, Account.self, Entry.self, SpendCategory.self], inMemory: true)
 }

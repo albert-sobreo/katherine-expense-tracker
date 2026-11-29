@@ -35,6 +35,7 @@ struct EntriesView: View {
     private struct Deleted: Equatable {
         let id = UUID()
         let amount: Int, kind: EntryKind, date: Date, note: String, createdAt: Date
+        let receipt: Data?, isLoan: Bool
         let from: Account?, to: Account?
         static func == (a: Deleted, b: Deleted) -> Bool { a.id == b.id }
     }
@@ -464,7 +465,15 @@ struct EntriesView: View {
             Rectangle().fill(grid).frame(width: 1)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(text.item).font(.outfit(14, .semibold)).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(text.item).font(.outfit(14, .semibold)).lineLimit(1)
+                    if e.receipt != nil {
+                        Image(systemName: "paperclip")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(p.muted)
+                            .accessibilityLabel("Has receipt")
+                    }
+                }
                 HStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 2)
                         .fill(Color(hex: other?.colorHex ?? e.from?.colorHex ?? "#3F3F46"))
@@ -499,7 +508,7 @@ struct EntriesView: View {
 
     private func delete(_ e: Entry) {
         let gone = Deleted(amount: e.amountCentavos, kind: e.kind, date: e.date, note: e.note,
-                           createdAt: e.createdAt, from: e.from, to: e.to)
+                           createdAt: e.createdAt, receipt: e.receipt, isLoan: e.isLoan, from: e.from, to: e.to)
         withAnimation(.easeOut(duration: 0.2)) {
             context.delete(e)
             try? context.save()
@@ -518,6 +527,8 @@ struct EntriesView: View {
                       from: d.from.flatMap { $0.isDeleted ? nil : $0 }, to: d.to.flatMap { $0.isDeleted ? nil : $0 },
                       note: d.note)
         e.createdAt = d.createdAt
+        e.receipt = d.receipt
+        e.isLoan = d.isLoan
         withAnimation(.easeOut(duration: 0.2)) {
             context.insert(e)
             try? context.save()
@@ -615,5 +626,5 @@ struct EntriesView: View {
 
 #Preview {
     EntriesView(month: .now)
-        .modelContainer(for: [Person.self, Account.self, Entry.self], inMemory: true)
+        .modelContainer(for: [Person.self, Account.self, Entry.self, SpendCategory.self], inMemory: true)
 }

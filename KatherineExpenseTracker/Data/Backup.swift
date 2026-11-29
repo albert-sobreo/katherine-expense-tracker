@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// A full backup in one JSON file: people, accounts (with balances, colors, owners, card details),
-/// entries, recurring entries and the monthly budget. Restoring replaces everything in the app with the file's contents.
+/// entries (with notes and receipt photos), recurring entries, categories and the monthly budget. Restoring replaces everything in the app with the file's contents.
 struct Backup: Codable {
     struct P: Codable {
         var id: String, name: String, isMe: Bool, sortOrder: Int, createdAt: Date
@@ -15,10 +15,19 @@ struct Backup: Codable {
         var isPayee: Bool, isLoan: Bool, showOnHome: Bool
         var openingCentavos: Int, sortOrder: Int, createdAt: Date
         var ownerID: String?
+        /// Missing in backups made before categories.
+        var defaultCategoryKey: String?
     }
     struct E: Codable {
         var amountCentavos: Int, kindRaw: String, date: Date, note: String, createdAt: Date, isLoan: Bool
         var fromID: String?, toID: String?
+        /// Missing in backups made before categories.
+        var categoryKey: String?
+        /// Receipt photo as JPEG (base64 in the file). Missing in older backups.
+        var receipt: Data?
+    }
+    struct C: Codable {
+        var key: String, name: String, symbol: String, colorHex: String, sortOrder: Int, createdAt: Date
     }
     struct R: Codable {
         var amountCentavos: Int, kindRaw: String, note: String, isLoan: Bool
@@ -36,6 +45,8 @@ struct Backup: Codable {
     var entries: [E]
     /// Recurring entries. Missing in backups made before they existed, so optional.
     var recurring: [R]? = nil
+    /// Missing in backups made before categories; restoring one of those keeps the categories you have.
+    var categories: [C]?
 
     var summary: String {
         let shown = accounts.filter { !$0.isPayee }.count
@@ -49,6 +60,7 @@ struct Backup: Codable {
         let accounts = (try? context.fetch(FetchDescriptor<Account>())) ?? []
         let entries = (try? context.fetch(FetchDescriptor<Entry>())) ?? []
         let rules = (try? context.fetch(FetchDescriptor<Recurring>())) ?? []
+        let categories = (try? context.fetch(FetchDescriptor<SpendCategory>())) ?? []
         var ids: [PersistentIdentifier: String] = [:]
         func id(_ m: some PersistentModel) -> String {
             if let s = ids[m.persistentModelID] { return s }
@@ -64,17 +76,21 @@ struct Backup: Codable {
                   creditLimitCentavos: a.creditLimitCentavos, dueDay: a.dueDay,
                   isPayee: a.isPayee, isLoan: a.isLoan, showOnHome: a.showOnHome,
                   openingCentavos: a.openingCentavos, sortOrder: a.sortOrder, createdAt: a.createdAt,
-                  ownerID: a.owner.map { id($0) })
+                  ownerID: a.owner.map { id($0) }, defaultCategoryKey: a.defaultCategoryKey)
             },
             entries: entries.map { e in
                 E(amountCentavos: e.amountCentavos, kindRaw: e.kindRaw, date: e.date, note: e.note,
-                  createdAt: e.createdAt, isLoan: e.isLoan, fromID: e.from.map { id($0) }, toID: e.to.map { id($0) })
+                  createdAt: e.createdAt, isLoan: e.isLoan, fromID: e.from.map { id($0) }, toID: e.to.map { id($0) },
+                  categoryKey: e.categoryKey, receipt: e.receipt)
             },
             recurring: rules.map { r in
                 R(amountCentavos: r.amountCentavos, kindRaw: r.kindRaw, note: r.note, isLoan: r.isLoan,
                   frequencyRaw: r.frequencyRaw, startDate: r.startDate, handledCount: r.handledCount,
                   isPaused: r.isPaused, createdAt: r.createdAt,
                   fromID: r.from.map { id($0) }, toID: r.to.map { id($0) }, autoLog: r.autoLog)
+            },
+            categories: categories.map { c in
+                C(key: c.key, name: c.name, symbol: c.symbol, colorHex: c.colorHex, sortOrder: c.sortOrder, createdAt: c.createdAt)
             })
     }
 
@@ -99,6 +115,14 @@ struct Backup: Codable {
         for e in (try? context.fetch(FetchDescriptor<Entry>())) ?? [] { context.delete(e) }
         for a in (try? context.fetch(FetchDescriptor<Account>())) ?? [] { context.delete(a) }
         for p in (try? context.fetch(FetchDescriptor<Person>())) ?? [] { context.delete(p) }
+        if let categories {
+            for c in (try? context.fetch(FetchDescriptor<SpendCategory>())) ?? [] { context.delete(c) }
+            for c in categories {
+                let category = SpendCategory(key: c.key, name: c.name, symbol: c.symbol, colorHex: c.colorHex, sortOrder: c.sortOrder)
+                category.createdAt = c.createdAt
+                context.insert(category)
+            }
+        }
 
         var personByID: [String: Person] = [:]
         for p in people {
@@ -119,6 +143,7 @@ struct Backup: Codable {
             account.openingCentavos = a.openingCentavos
             account.sortOrder = a.sortOrder
             account.createdAt = a.createdAt
+            account.defaultCategoryKey = a.defaultCategoryKey ?? ""
             context.insert(account)
             accountByID[a.id] = account
         }
@@ -128,6 +153,8 @@ struct Backup: Codable {
                               to: e.toID.flatMap { accountByID[$0] }, note: e.note)
             entry.createdAt = e.createdAt
             entry.isLoan = e.isLoan
+            entry.categoryKey = e.categoryKey ?? ""
+            entry.receipt = e.receipt
             context.insert(entry)
         }
         for r in recurring ?? [] {
