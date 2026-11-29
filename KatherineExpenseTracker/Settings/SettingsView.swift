@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// The things rarely touched: accounts, Home accounts, budget, people, CSV, and backup and restore.
+/// The things rarely touched: accounts, Home accounts, budget, app lock, people, CSV, and backup and restore.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Query(sort: \Person.sortOrder) private var people: [Person]
     @Query(sort: \Entry.date) private var entries: [Entry]
     @AppStorage(Budget.key) private var budget = 0
+    @AppStorage(AppLock.key) private var appLock = false
 
     @State private var showBudget = false
     @State private var showAccounts = false
@@ -53,6 +54,10 @@ struct SettingsView: View {
                     group("Budget", p) {
                         row("Monthly budget", "target",
                             sub: budget > 0 ? Money.peso(budget) + " a month" : "Not set", p) { showBudget = true }
+                    }
+
+                    group("Security", p) {
+                        lockRow(p)
                     }
 
                     group("People", p) {
@@ -193,6 +198,30 @@ struct SettingsView: View {
 
     private func divider(_ p: Palette) -> some View {
         Rectangle().fill(p.chip).frame(height: 1).padding(.leading, 48)
+    }
+
+    /// App lock switch. Turning it on or off asks for Face ID first (AppLock.setEnabled).
+    private func lockRow(_ p: Palette) -> some View {
+        let available = AppLock.isAvailable
+        return Toggle(isOn: Binding(get: { appLock }, set: { on in
+            Task { await AppLock.shared.setEnabled(on) }
+        })) {
+            HStack(spacing: 14) {
+                Image(systemName: AppLock.methodIcon)
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("App lock").font(.outfit(15, .semibold))
+                    Text(available ? "Ask for \(AppLock.methodName) to open the app" : "Set a passcode on this device first")
+                        .font(.outfit(12)).foregroundStyle(p.muted)
+                }
+            }
+        }
+        .toggleStyle(.app)
+        .disabled(!available)
+        .opacity(available ? 1 : 0.5)
+        .padding(.horizontal, 14)
+        .frame(height: 60)
     }
 
     private func row(_ title: String, _ icon: String, sub: String, _ p: Palette, action: @escaping () -> Void) -> some View {

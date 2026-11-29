@@ -1,0 +1,89 @@
+import SwiftUI
+import LocalAuthentication
+
+/// Optional app lock: Face ID, Touch ID or Optic ID, falling back to the device passcode
+/// (the Mac password on a Mac). Off by default and kept per device, like the system setting it leans on.
+@MainActor @Observable
+final class AppLock {
+    static let shared = AppLock()
+    static let key = "appLockEnabled"
+
+    /// True while the app's content must stay behind the lock screen.
+    private(set) var isLocked: Bool
+    /// The system prompt is up. Stops two windows (iPad, Mac) from asking at the same time.
+    private(set) var isAuthenticating = false
+
+    private init() {
+        isLocked = UserDefaults.standard.bool(forKey: Self.key)
+    }
+
+    var isEnabled: Bool { UserDefaults.standard.bool(forKey: Self.key) }
+
+    /// Locks the app if the lock is on. Called when the whole app goes to the background.
+    func lock() {
+        guard isEnabled else { return }
+        isLocked = true
+    }
+
+    /// Shows the system prompt and opens the app when it succeeds. Does nothing if already open.
+    func unlock() async {
+        guard isLocked, !isAuthenticating else { return }
+        if await authenticate(reason: "Unlock to see your money") { isLocked = false }
+    }
+
+    /// Turns the lock on or off after the person proves it's them, so it can't be switched by
+    /// accident and they know it works before relying on it. Returns whether it changed.
+    @discardableResult
+    func setEnabled(_ on: Bool) async -> Bool {
+        guard on != isEnabled, !isAuthenticating else { return false }
+        let reason = on ? "Turn on app lock" : "Turn off app lock"
+        guard await authenticate(reason: reason) else { return false }
+        UserDefaults.standard.set(on, forKey: Self.key)
+        isLocked = false
+        return true
+    }
+
+    private func authenticate(reason: String) async -> Bool {
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+        let context = LAContext()
+        context.localizedCancelTitle = "Cancel"
+        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+    }
+
+    // MARK: What this device can do
+
+    /// False when the device has no passcode set, so there is nothing to lock with.
+    static var isAvailable: Bool {
+        LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil)
+    }
+
+    /// "Face ID", "Touch ID", "Optic ID", or the passcode when the device has no biometrics.
+    static var methodName: String {
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        switch context.biometryType {
+        case .faceID: return "Face ID"
+        case .touchID: return "Touch ID"
+        case .opticID: return "Optic ID"
+        default:
+            #if os(macOS)
+            return "your password"
+            #else
+            return "your passcode"
+            #endif
+        }
+    }
+
+    /// SF Symbol for the method.
+    static var methodIcon: String {
+        let context = LAContext()
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        switch context.biometryType {
+        case .faceID: return "faceid"
+        case .touchID: return "touchid"
+        case .opticID: return "opticid"
+        default: return "lock"
+        }
+    }
+}

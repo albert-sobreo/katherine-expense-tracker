@@ -29,6 +29,8 @@ struct ContentView: View {
         #if os(macOS)
         .focusEffectDisabled()
         #endif
+        // Optional Face ID lock (Settings > Security).
+        .appLockCover()
         .task { Setup.me(in: context) }
         .onOpenURL { url in
             guard didFinishOnboarding, let request = LogRequest(url: url) else { return }
