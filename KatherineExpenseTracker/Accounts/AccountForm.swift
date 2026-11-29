@@ -80,6 +80,7 @@ struct AccountForm: View {
                     nameRow(p)
                     if !isPayee { openingRow(p) }
                     if type == .bank && kind == .credit { creditRow(p) }
+                    if type == .bank && kind == .credit && editing == nil { AppTipView(tip: CreditCardTip()) }
                     if isLoan {
                         Text("Lending, borrowing and paybacks are Transfers to or from this tile. Above zero they owe you; below zero you owe them.")
                             .font(.outfit(13)).foregroundStyle(p.muted)

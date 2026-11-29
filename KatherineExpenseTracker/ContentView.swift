@@ -5,6 +5,8 @@ import AppIntents
 /// Shows onboarding on first launch, then Home.
 struct ContentView: View {
     @AppStorage("didFinishOnboarding") private var didFinishOnboarding = false
+    /// New users get asked "Take a quick tour?" once on Home. People who already use the app find it in Settings.
+    @AppStorage(Tour.offerKey) private var tourOffer = false
     @Environment(\.modelContext) private var context
     /// An expense another app (DueDay) asked to log through a katherine:// link.
     @State private var logRequest: LogRequest?
@@ -19,7 +21,10 @@ struct ContentView: View {
             if didFinishOnboarding {
                 AdaptiveRoot()
             } else {
-                OnboardingFlow { withAnimation { didFinishOnboarding = true } }
+                OnboardingFlow {
+                    tourOffer = true
+                    withAnimation { didFinishOnboarding = true }
+                }
             }
         }
         // Default for any text that doesn't set its own font, including system controls.

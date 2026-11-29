@@ -16,6 +16,7 @@ struct EntriesView: View {
     @Environment(\.colorScheme) private var scheme
     @Query(sort: \Entry.date, order: .reverse) private var entries: [Entry]
     @Query(sort: \Account.sortOrder) private var allAccounts: [Account]
+    @Query(sort: \SpendCategory.sortOrder) private var categories: [SpendCategory]
 
     @State private var filter: EntryKind?
     @State private var editing: Entry?
@@ -432,12 +433,15 @@ struct EntriesView: View {
 
     private func row(_ e: Entry, firstOfDay: Bool, lastOfDay: Bool, bg: Color, grid: Color, p: Palette) -> some View {
         let text = EntriesView.text(for: e)
-        // Expenses take the color of the account paid from; income the payer's, transfers the destination's.
+        // Same tile as Home: expenses take the payee's color (the account paid from when there's no payee),
+        // income the payer's, transfers the destination's, with the category icon on top.
         let other: Account? = switch e.kind {
-        case .expense: e.from ?? e.to
+        case .expense: e.to ?? e.from
         case .income: e.from
         case .transfer: e.to
         }
+        let tileHex = other?.colorHex ?? e.from?.colorHex ?? "#3F3F46"
+        let category = e.category(in: categories)
         // In an account's view, the sign is from the account's side: money in +, money out −.
         let signed = account != nil
         let amount: String
@@ -464,24 +468,35 @@ struct EntriesView: View {
 
             Rectangle().fill(grid).frame(width: 1)
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 5) {
-                    Text(text.item).font(.outfit(14, .semibold)).lineLimit(1)
-                    if e.receipt != nil {
-                        Image(systemName: "paperclip")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(p.muted)
-                            .accessibilityLabel("Has receipt")
+            HStack(alignment: .top, spacing: 10) {
+                RoundedRectangle(cornerRadius: 9)
+                    .fill(Color(hex: tileHex))
+                    .frame(width: 30, height: 30)
+                    .overlay {
+                        if let category {
+                            Image(systemName: category.symbol)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Color.tileText(hex: tileHex))
+                        }
                     }
-                }
-                HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(Color(hex: other?.colorHex ?? e.from?.colorHex ?? "#3F3F46"))
-                        .frame(width: 8, height: 8)
-                    Text(text.sub).font(.outfit(12)).foregroundStyle(p.muted).lineLimit(1)
+                    .padding(.top, 2)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text(text.item).font(.outfit(14, .semibold)).lineLimit(1)
+                        if e.receipt != nil {
+                            Image(systemName: "paperclip")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(p.muted)
+                                .accessibilityLabel("Has receipt")
+                        }
+                    }
+                    // "Utilities · GCash •• 4821" when it has a category, like Home.
+                    Text(category.map { "\($0.name) · \(text.sub)" } ?? text.sub)
+                        .font(.outfit(12)).foregroundStyle(p.muted).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 12).padding(.top, 9)
+            .padding(.horizontal, 10).padding(.top, 9)
             .frame(maxWidth: .infinity, maxHeight: rowHeight, alignment: .topLeading)
             .overlay(alignment: .bottom) { Rectangle().fill(grid).frame(height: 1) }
 

@@ -15,6 +15,8 @@ struct SettingsView: View {
     @AppStorage(AppLock.key) private var appLock = false
     @AppStorage(AppLock.delayKey) private var lockDelay = 0
     @AppStorage(AppLock.hideAmountsKey) private var hideAmounts = false
+    /// Show tips again was tapped: TipKit resets on the next launch.
+    @AppStorage(KuartaTips.resetKey) private var tipsWillReset = false
 
     @State private var showBudget = false
     @State private var showRecurring = false
@@ -139,6 +141,23 @@ struct SettingsView: View {
                         divider(p)
                         row("Restore from backup", "arrow.counterclockwise", sub: "Replaces everything in the app with the file", p) {
                             showBackupImporter = true
+                        }
+                    }
+
+                    group("Help", p) {
+                        row("Take the tour", "hand.tap", sub: "Log an entry with a guide and see where everything is", p) {
+                            let hasAccount = Setup.Readiness(accounts: allAccounts).isReady
+                            dismiss()
+                            // Starts once Home is back on screen.
+                            Task {
+                                try? await Task.sleep(for: .milliseconds(450))
+                                Tour.shared.start(hasAccount: hasAccount)
+                            }
+                        }
+                        divider(p)
+                        row("Show tips again", "lightbulb",
+                            sub: tipsWillReset ? "Tips come back the next time you open the app" : "Bring back the one-time tips", p) {
+                            tipsWillReset = true
                         }
                     }
 

@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import TipKit
 
 /// The one-screen entry: amount hero, Expense / Income / Transfer, two account rails, date wheel, Save & new.
 /// Built to be as fast as typing a spreadsheet row: after saving, the amount clears and the selections stay.
@@ -68,6 +69,10 @@ struct EntryView: View {
     @State private var repeatFrequency: RepeatFrequency?
     /// With Repeat on: log it by itself on each date (Auto) instead of waiting on Home (Ask first).
     @State private var repeatAuto = false
+    /// The live tour, when it's on one of this screen's steps.
+    private let tour = Tour.shared
+    private let transferTip = TransferTip()
+    private let extrasTip = ExtrasTip()
 
     /// Repeat shows for a brand-new entry, not when editing, logging a due one, or filling from a link.
     private var canRepeat: Bool { editing == nil && request == nil && recurring == nil }
@@ -139,25 +144,43 @@ struct EntryView: View {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    header(p)
-                    hero
-                    dateCard(p)
-                    kindSwitch(p)
+                    hero.tourSpot(.amount)
+                    dateCard(p).tourSpot(.date)
+                    kindSwitch(p).tourSpot(.kind)
+                    if kind == .transfer && !tour.isRunning {
+                        AppTipView(tip: transferTip)
+                    }
                     AccountRail(label: labels.from, groups: fromGroups, selection: $fromID, optional: kind == .income) {
                         formChoice = .init(person: nil, payee: kind == .income)
                     }
+                    .tourSpot(.payFrom)
+                    .id(TourSpot.payFrom)
                     AccountRail(label: labels.to, groups: toGroups, selection: $toID, optional: kind == .expense) {
                         formChoice = .init(person: nil, payee: kind == .expense)
                     }
+                    .tourSpot(.paidTo)
+                    .id(TourSpot.paidTo)
                     if let name = newPayeeName, kind == .expense, toID == nil { newPayeeHint(name, p) }
                     if let person = loanOther?.owner { loanToggle(person, p).id("loanToggle") }
                     extras(p)
+                        .popoverTip(editing == nil ? tour.tip(extrasTip) : nil, arrowEdge: .bottom)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
             }
             .scrollDismissesKeyboard(.interactively)
+            .onChange(of: tour.step) { _, s in
+                guard let s, s.screen == .entry else { return }
+                // Past the amount, the keyboard would hide the rest of the form.
+                if s != .amount { amountFocused = false }
+                // Bring the spotlit rail into view on short screens.
+                if s == .payFrom || s == .paidTo {
+                    withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(s.spot, anchor: .center) }
+                }
+            }
+            // The buttons float over the form, on a blur that fades in toward the bottom instead of a solid bar.
+            .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar(p) }
             .onChange(of: loanOther?.persistentModelID) { old, new in
                 // The loan switch appears under the rails, often below the fold: bring it into view.
                 // Not when an existing loan opens with the switch already on.
@@ -168,23 +191,6 @@ struct EntryView: View {
                 }
             }
             }
-
-            HStack(spacing: 10) {
-                Button { if dirty { askDiscard = true } else { dismiss() } } label: {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 17, weight: .semibold))
-                        .frame(width: 56, height: 56)
-                        .background(p.chip, in: .rect(cornerRadius: 18))
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.cancelAction)
-                .accessibilityLabel("Close")
-                PrimaryButton(title: recurring != nil ? "Log" : (editing == nil && request == nil ? "Save & new" : "Save"),
-                              enabled: canSave, action: save)
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-            .padding(.bottom, 12)
         }
         .foregroundStyle(p.fg)
         .background(p.bg)
@@ -199,6 +205,8 @@ struct EntryView: View {
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }
+        // The live tour's spotlight and card. Next waits for an amount, then for an account.
+        .tourOverlay(.entry, ready: [.amount: !amountText.isEmpty, .payFrom: fromID != nil])
         .sheet(item: $formChoice) { choice in AccountForm(owner: choice.person, payee: choice.payee) }
         .receiptPicker($receipt, choosing: $choosingPhoto, shooting: $shootingPhoto)
         .sheet(isPresented: $viewingReceipt) {
@@ -225,9 +233,12 @@ struct EntryView: View {
                 if let preselect { pick(preselect) }
                 repeatFrequency = startRepeating
                 amountFocused = true
+                tour.advance(from: .newEntry)
             }
             baseline = fingerprint
         }
+        // Closed during the tour: on to Home's steps, or back to New entry if nothing was saved.
+        .onDisappear { tour.entryClosed() }
         .sensoryFeedback(.success, trigger: savedCount)
         // A swipe down closes the sheet, but not while there are unsaved changes.
         .discardGuard(dirty: dirty, asking: $askDiscard) { dismiss() }
@@ -269,10 +280,51 @@ struct EntryView: View {
 
     // MARK: Pieces
 
-    private func header(_ p: Palette) -> some View {
-        HStack {
-            Text(editing != nil ? "Edit entry" : (recurring != nil ? "Log recurring" : "New entry")).font(.outfit(17, .bold))
-            Spacer()
+    /// Close and Save & new, over a progressive blur: clear at the top edge, fully blurred at the bottom.
+    private func bottomBar(_ p: Palette) -> some View {
+        HStack(spacing: 10) {
+            Button { if dirty { askDiscard = true } else { dismiss() } } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: 56, height: 56)
+                    .background(p.chip, in: .rect(cornerRadius: 18))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .accessibilityLabel("Close")
+            .tourSpot(.close)
+            PrimaryButton(title: recurring != nil ? "Log" : (editing == nil && request == nil ? "Save & new" : "Save"),
+                          enabled: canSave, action: save)
+                .tourSpot(.save)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 12)
+        .background {
+            ProgressiveBlur(tint: p.bg)
+                .padding(.top, -28)
+                .ignoresSafeArea(edges: .bottom)
+        }
+    }
+
+    /// End of the date row: the entry's date ("NOV 29"), and the delete button when editing.
+    /// The screen has no title bar, so the amount card sits right at the top. The date is left out when the
+    /// Pick date chip already shows it.
+    private func dateTrailing(showDate: Bool, _ p: Palette) -> some View {
+        HStack(spacing: 10) {
+            if showDate {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
+                        .font(.outfit(13, .semibold))
+                        .tracking(1)
+                    Text(date.formatted(.dateTime.day()))
+                        .font(.barlow(17, .medium))
+                }
+                .foregroundStyle(p.muted)
+                .fixedSize()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
+            }
             if editing != nil {
                 Button { confirmDelete = true } label: {
                     Image(systemName: "trash")
@@ -283,21 +335,9 @@ struct EntryView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Delete entry")
-                .padding(.trailing, 6)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(date.formatted(.dateTime.month(.abbreviated)).uppercased())
-                    .font(.outfit(13, .semibold))
-                    .tracking(1)
-                Text(date.formatted(.dateTime.day()))
-                    .font(.barlow(17, .medium))
-            }
-            .foregroundStyle(p.muted)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
         }
-        .padding(.horizontal, 4)
-        .frame(height: 40)
+        .padding(.trailing, 4)
     }
 
     private var hero: some View {
@@ -649,7 +689,8 @@ struct EntryView: View {
                          hint: showWheel ? "Hides the date wheel" : "Shows a date wheel") {
                     withAnimation(Self.wheelAnimation) { showWheel.toggle() }
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                dateTrailing(showDate: !other, p)
             }
             if showWheel {
                 #if os(iOS)
@@ -1080,6 +1121,7 @@ struct EntryView: View {
             repeats = f
         }
         try? context.save()
+        tour.entrySaved()
         if request != nil || recurring != nil {
             // A one-off from another app, or a due recurring entry: done, back to where you were.
             dismiss()
@@ -1128,5 +1170,21 @@ private struct ExtraTile: ViewModifier {
             .frame(height: 64)
             .background(on ? p.fg : p.card, in: .rect(cornerRadius: 16))
             .contentShape(.rect(cornerRadius: 16))
+    }
+}
+
+/// A blur that ramps from nothing at the top to full at the bottom, with a light tint of the page color
+/// so buttons stay readable over busy content.
+private struct ProgressiveBlur: View {
+    let tint: Color
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(.ultraThinMaterial)
+                .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.55)],
+                                     startPoint: .top, endPoint: .bottom))
+            LinearGradient(colors: [tint.opacity(0), tint.opacity(0.45)], startPoint: .top, endPoint: .bottom)
+        }
+        .allowsHitTesting(false)
     }
 }

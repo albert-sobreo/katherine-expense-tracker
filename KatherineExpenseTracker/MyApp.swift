@@ -9,6 +9,8 @@ import SwiftData
 
     init() {
         FontRegistry.registerBundledFonts()
+        // One-time feature tips (Tutorial/KuartaTips.swift).
+        KuartaTips.configure()
     }
 
     var body: some Scene {

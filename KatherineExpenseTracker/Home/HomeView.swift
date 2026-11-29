@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import TipKit
 
 /// Home: month header, Spent this month with Income · Expense · Net balance, balances by owner,
 /// recent entries by day, and the floating New entry button.
@@ -32,6 +33,14 @@ struct HomeView: View {
     @AppStorage(AppLock.hideAmountsKey) private var hideAmounts = false
     /// Tap Net balance to switch: false shows the overall balance, true the month's income minus expense.
     @AppStorage("netBalanceMonthly") private var netMonthly = false
+    /// Set when onboarding finishes: ask "Take a quick tour?" once.
+    @AppStorage(Tour.offerKey) private var tourOffer = false
+    @State private var showTourOffer = false
+    @State private var startTourAfterOffer = false
+    private let tour = Tour.shared
+    private let repeatTip = RepeatEntryTip()
+    private let monthTip = MonthSwipeTip()
+    private let balancesTip = BalancesTip()
     @Environment(\.openDetail) private var openDetail
     @Environment(\.detailRoute) private var detailRoute
 
@@ -107,15 +116,17 @@ struct HomeView: View {
         guard let m = Calendar.current.date(byAdding: .month, value: months, to: month) else { return }
         if months > 0, m > HomeView.startOfMonth(.now) { return }
         withAnimation(.easeOut(duration: 0.2)) { month = m }
+        monthTip.invalidate(reason: .actionPerformed)
     }
     private var hasMyAccount: Bool { Setup.Readiness(accounts: accounts).isReady }
 
     var body: some View {
         let p = Palette.of(scheme)
         ZStack(alignment: .bottom) {
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    header(p)
+                    header(p).id(TourSpot.tools)
                     if hasMyAccount {
                         hero(p)
                             .contentShape(.rect)
@@ -129,17 +140,36 @@ struct HomeView: View {
                                     }
                             )
                             .sensoryFeedback(.selection, trigger: month)
+                            .popoverTip(tour.tip(monthTip), arrowEdge: .top)
+                            .tourSpot(.totals)
                     } else {
                         emptyCard(p)
                     }
                     if hasMyAccount { ComingUpCard() }
-                    if !balanceGroups.isEmpty { balances(p) }
+                    if !balanceGroups.isEmpty {
+                        balances(p)
+                            .popoverTip(tour.tip(balancesTip), arrowEdge: .top)
+                            .tourSpot(.balances)
+                            .id(TourSpot.balances)
+                    }
                     if !loans.isEmpty { loansRow(p) }
                     if hasMyAccount { recent(p) }
                 }
                 .padding(.bottom, 130)
             }
             .scrollIndicators(.hidden)
+            .onChange(of: tour.step) { _, s in
+                // Bring the spotlit part of Home into view.
+                guard let s, s.screen == .home else { return }
+                withAnimation(.easeOut(duration: 0.25)) {
+                    switch s {
+                    case .totals, .budget, .tools: proxy.scrollTo(TourSpot.tools, anchor: .top)
+                    case .balances: proxy.scrollTo(TourSpot.balances, anchor: .center)
+                    default: break
+                    }
+                }
+            }
+            }
 
             LinearGradient(colors: [p.bg.opacity(0), p.bg], startPoint: .top, endPoint: .init(x: 0.5, y: 0.7))
                 .frame(height: 130)
@@ -163,6 +193,7 @@ struct HomeView: View {
                     Section("Repeat") {
                         ForEach(recentTemplates) { e in
                             Button {
+                                repeatTip.invalidate(reason: .actionPerformed)
                                 if hasMyAccount { repeating = e } else { showSetup = true }
                             } label: {
                                 Text("\(EntriesView.text(for: e).item) · \(Money.peso(e.amountCentavos))")
@@ -171,10 +202,14 @@ struct HomeView: View {
                     }
                 }
             }
+            .popoverTip(tour.tip(repeatTip), arrowEdge: .bottom)
+            .tourSpot(.newEntry)
             .padding(.bottom, 18)
         }
         .foregroundStyle(p.fg)
         .background(p.bg)
+        // The live tour's spotlight and card, while one of Home's steps is showing.
+        .tourOverlay(.home)
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
@@ -193,6 +228,30 @@ struct HomeView: View {
         .environment(\.hidesAmounts, hideAmounts)
         // Auto recurring entries log themselves on their day: on open, and each time the app comes back.
         .task { Recurring.logAutoDue(in: context) }
+        // Tips like "Repeat a recent entry" wait for a few entries.
+        .task(id: entries.count) { RepeatEntryTip.entryCount = entries.count }
+        // Once, right after onboarding: offer the tour.
+        .task {
+            guard tourOffer else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            if tourOffer { showTourOffer = true }
+        }
+        // The tour's first step for someone with no account yet: done once one is added.
+        .onChange(of: hasMyAccount) { _, ready in
+            if ready { tour.advance(from: .addAccount) }
+        }
+        .sheet(isPresented: $showTourOffer, onDismiss: {
+            tourOffer = false
+            if startTourAfterOffer {
+                startTourAfterOffer = false
+                tour.start(hasAccount: hasMyAccount)
+            }
+        }) {
+            TourOfferSheet { start in
+                startTourAfterOffer = start
+                showTourOffer = false
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Recurring.logAutoDue(in: context) }
         }
@@ -256,6 +315,7 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Month, \(month.formatted(.dateTime.month(.wide).year()))")
             Spacer()
+            HStack(spacing: 8) {
             circleButton("magnifyingglass", p) { showSearch = true }
                 .accessibilityLabel("Search entries")
                 .keyboardShortcut("f", modifiers: .command)
@@ -271,6 +331,8 @@ struct HomeView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Settings")
+            }
+            .tourSpot(.tools)
         }
         .padding(.horizontal, 16)
         .frame(height: 40)
@@ -304,6 +366,7 @@ struct HomeView: View {
             .accessibilityLabel(isThisMonth ? "Spent this month" : "Spent in \(month.formatted(.dateTime.month(.wide)))")
             .accessibilityValue(hideAmounts ? "Hidden" : Money.spoken(t.expense))
             budgetBar(spent: t.expense, p)
+                .tourSpot(.budget)
             HStack(spacing: 0) {
                 stat("Income", t.income, p, color: Color(hex: scheme == .dark ? "#34D399" : "#10B981"))
                 Rectangle().fill(p.line).frame(width: 1, height: 30)
@@ -434,6 +497,7 @@ struct HomeView: View {
                 .foregroundStyle(p.bg)
                 .padding(.horizontal, 16).frame(height: 36)
                 .background(p.fg, in: .capsule)
+                .tourSpot(.addAccount)
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
