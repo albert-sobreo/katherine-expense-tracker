@@ -65,6 +65,50 @@ struct ReceiptImage: View {
     }
 }
 
+/// The RECEIPT section of an entry: label, Replace, and a large photo card that opens full screen.
+struct ReceiptCard: View {
+    let data: Data
+    var onOpen: () -> Void
+    var onReplace: (() -> Void)? = nil
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let p = Palette.of(scheme)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                SectionLabel("Receipt")
+                Spacer()
+                if let onReplace {
+                    Button("Replace", action: onReplace)
+                        .font(.outfit(13, .medium))
+                        .foregroundStyle(p.fg)
+                        .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 4)
+            Button(action: onOpen) {
+                ReceiptImage(data: data, maxPixels: 900, fill: false)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 236)
+                    .background(Color(hex: "#2A222B"))
+                    .clipShape(.rect(cornerRadius: 18))
+                    .overlay(alignment: .bottomTrailing) {
+                        Label("Tap to zoom", systemImage: "arrow.up.left.and.arrow.down.right")
+                            .font(.outfit(12, .medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 12).frame(height: 30)
+                            .background(Color(hex: "#0C090C").opacity(0.7), in: .capsule)
+                            .padding(12)
+                    }
+                    .contentShape(.rect(cornerRadius: 18))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open receipt photo full screen")
+        }
+    }
+}
+
 /// Full-screen look at a receipt, with Replace and Remove.
 struct ReceiptViewer: View {
     let data: Data
