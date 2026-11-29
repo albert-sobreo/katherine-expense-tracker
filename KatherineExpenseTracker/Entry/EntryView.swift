@@ -360,7 +360,7 @@ struct EntryView: View {
 
             if kind != .transfer { categoryChips }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, Self.heroInset)
         .padding(.vertical, 16)
         .frame(minHeight: 150)
         .background {
@@ -520,6 +520,10 @@ struct EntryView: View {
         .background(p.chip, in: .rect(cornerRadius: 16))
     }
 
+    /// The amount card's side padding, and the width of the fade at each end of the category chips.
+    private static let heroInset: CGFloat = 18
+    private static let chipFade: CGFloat = 24
+
     /// The categories for this kind of entry: spending ones on Expense, income ones on Income.
     private var categories: [SpendCategory] { allCategories.filter { $0.isIncome == (kind == .income) } }
 
@@ -545,9 +549,21 @@ struct EntryView: View {
                             categoryChip(c, on: c.key == categoryKey).id(c.key)
                         }
                     }
-                    .padding(.horizontal, 2)
+                    // The first chip starts in line with the card's text.
+                    .padding(.horizontal, Self.heroInset)
                 }
                 .scrollIndicators(.hidden)
+                // The row runs to the card's edges and fades the chips out there instead of cutting them off.
+                .mask {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Self.chipFade)
+                        Color.black
+                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: Self.chipFade)
+                    }
+                }
+                .padding(.horizontal, -Self.heroInset)
                 .onChange(of: categoryKey) { _, new in
                     // A category filled in from the payee may sit off screen: bring it into view.
                     guard let new else { return }
@@ -618,7 +634,6 @@ struct EntryView: View {
         let isYesterday = cal.isDateInYesterday(date)
         let other = !isToday && !isYesterday
         return VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("Date").padding(.horizontal, 4)
             HStack(spacing: 8) {
                 dateChip("Today", on: isToday, p) {
                     date = .now
@@ -634,6 +649,7 @@ struct EntryView: View {
                          hint: showWheel ? "Hides the date wheel" : "Shows a date wheel") {
                     withAnimation(Self.wheelAnimation) { showWheel.toggle() }
                 }
+                Spacer(minLength: 0)
             }
             if showWheel {
                 #if os(iOS)
@@ -663,16 +679,16 @@ struct EntryView: View {
                           spoken: String? = nil, hint: String = "",
                           action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 6) {
-                if let icon { Image(systemName: icon).font(.system(size: 13, weight: .semibold)) }
-                Text(title).font(.outfit(14, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            // Compact pills that fit their text, as in the design.
+            HStack(spacing: 5) {
+                if let icon { Image(systemName: icon).font(.system(size: 12, weight: .semibold)) }
+                Text(title).font(.outfit(14, .medium)).lineLimit(1)
             }
-            .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity)
-            .frame(height: 42)
+            .padding(.horizontal, 13)
+            .frame(height: 36)
             .foregroundStyle(on ? p.bg : p.fg)
-            .background(on ? p.fg : p.card, in: .rect(cornerRadius: 14))
-            .contentShape(.rect)
+            .background(on ? p.fg : p.chip, in: .capsule)
+            .contentShape(.capsule)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(spoken ?? title)

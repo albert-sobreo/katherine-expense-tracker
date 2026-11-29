@@ -30,6 +30,8 @@ struct HomeView: View {
     @State private var viewingLoan: LoanLine.Ref?
     @AppStorage(Budget.key) private var budget = 0
     @AppStorage(AppLock.hideAmountsKey) private var hideAmounts = false
+    /// Tap Net balance to switch: false shows the overall balance, true the month's income minus expense.
+    @AppStorage("netBalanceMonthly") private var netMonthly = false
     @Environment(\.openDetail) private var openDetail
     @Environment(\.detailRoute) private var detailRoute
 
@@ -307,7 +309,16 @@ struct HomeView: View {
                 Rectangle().fill(p.line).frame(width: 1, height: 30)
                 stat("Expense", t.expense, p, color: Color(hex: scheme == .dark ? "#FB7185" : "#F43F5E"))
                 Rectangle().fill(p.line).frame(width: 1, height: 30)
-                stat("Net balance", MonthTotals.netBalance(accounts), p)
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { netMonthly.toggle() }
+                } label: {
+                    stat(netMonthly ? "Month balance" : "Net balance",
+                         netMonthly ? t.income - t.expense : MonthTotals.netBalance(accounts), p, switchable: true)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: netMonthly)
+                .accessibilityHint(netMonthly ? "Shows the overall balance" : "Shows income minus expense for the month shown")
             }
             .padding(.top, 12)
             .overlay(alignment: .top) { Rectangle().fill(p.line).frame(height: 1) }
@@ -384,13 +395,22 @@ struct HomeView: View {
         }
     }
 
-    private func stat(_ label: String, _ value: Int, _ p: Palette, color: Color? = nil) -> some View {
+    /// `switchable` adds a small swap mark beside the label, for Net balance, which switches on tap.
+    private func stat(_ label: String, _ value: Int, _ p: Palette, color: Color? = nil,
+                      switchable: Bool = false) -> some View {
         VStack(spacing: 2) {
-            Text(label.uppercased())
-                .font(.outfit(10, .semibold)).tracking(1.6)
-                .foregroundStyle(p.muted)
+            HStack(spacing: 3) {
+                Text(label.uppercased())
+                    .font(.outfit(10, .semibold)).tracking(1.6)
+                    .contentTransition(.opacity)
+                if switchable {
+                    Image(systemName: "arrow.left.arrow.right").font(.system(size: 8, weight: .bold))
+                }
+            }
+            .foregroundStyle(p.muted)
             Text(Money.peso(value))
                 .privateAmount()
+                .contentTransition(.numericText())
                 .font(.barlow(22))
                 .monospacedDigit()
                 .foregroundStyle(color ?? p.fg)
