@@ -3,7 +3,7 @@ import SwiftData
 
 /// Analytics for Kath's own money (other people's accounts are not counted):
 /// Week / Month / Year switch, spending bars for the period, Income vs spent by month,
-/// and simple "Where it went" / "Paid from" tables.
+/// and simple "Where it went" (by category or payee) / "Paid from" tables.
 struct AnalyticsView: View {
     @State var month: Date
 
@@ -15,6 +15,10 @@ struct AnalyticsView: View {
     @State private var selectedDay: Int?
     @State private var period: Period = .month
     @State private var showMonthSheet = false
+    /// "Where it went" by category (default) or by payee.
+    @AppStorage("whereItWentBy") private var whereBy: WhereBy = .category
+
+    enum WhereBy: String, CaseIterable { case category = "Category", payee = "Payee" }
 
     private let cal = Calendar.current
 
@@ -133,7 +137,7 @@ struct AnalyticsView: View {
                 monthBar(p)
                 dailyCard(p)
                 sixMonthCard(p)
-                reportCard("Where it went", rows: whereItWent, p: p)
+                reportCard("Where it went", rows: whereBy == .category ? byCategory : byPayee, p: p, by: $whereBy)
                 reportCard("Paid from", rows: paidFrom, p: p)
             }
             .padding(.horizontal, 16)
@@ -476,8 +480,16 @@ struct AnalyticsView: View {
         let amount: Int
     }
 
-    /// The month's spending grouped by who it went to.
-    private var whereItWent: [ReportRow] {
+    /// The period's spending grouped by category: the entry's own, else its payee's usual one.
+    private var byCategory: [ReportRow] {
+        group(inPeriod(myExpenses)) { e in
+            guard let c = e.effectiveCategory else { return (SpendCategory.noneName, SpendCategory.noneHex) }
+            return (c.name, c.hex)
+        }
+    }
+
+    /// The period's spending grouped by who it went to.
+    private var byPayee: [ReportRow] {
         group(inPeriod(myExpenses)) { e in
             if let to = e.to { return (EntriesView.describe(to), to.colorHex) }
             return (e.note.isEmpty ? "Other" : e.note, "#3F3F46")
@@ -501,12 +513,17 @@ struct AnalyticsView: View {
             .sorted { $0.amount > $1.amount }
     }
 
-    private func reportCard(_ title: String, rows: [ReportRow], p: Palette) -> some View {
+    private func reportCard(_ title: String, rows: [ReportRow], p: Palette,
+                            by: Binding<WhereBy>? = nil) -> some View {
         let total = rows.reduce(0) { $0 + $1.amount }
         let sep = scheme == .dark ? p.chip : p.bg
         return VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased()).font(.outfit(11, .semibold)).tracking(1.8).foregroundStyle(p.muted)
-                .padding(.bottom, 4)
+            HStack {
+                Text(title.uppercased()).font(.outfit(11, .semibold)).tracking(1.8).foregroundStyle(p.muted)
+                Spacer()
+                if let by { groupingSwitch(by, p) }
+            }
+            .padding(.bottom, 4)
             HStack {
                 Text("NAME")
                 Spacer()
@@ -552,6 +569,37 @@ struct AnalyticsView: View {
         .padding(.horizontal, 16).padding(.top, 18).padding(.bottom, 8)
         .background(p.card, in: .rect(cornerRadius: 22))
         .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.05), radius: 9, y: 6)
+    }
+}
+
+extension AnalyticsView {
+    /// Small Category / Payee switch in a table's title row.
+    fileprivate func groupingSwitch(_ by: Binding<WhereBy>, _ p: Palette) -> some View {
+        HStack(spacing: 2) {
+            ForEach(WhereBy.allCases, id: \.self) { option in
+                let on = by.wrappedValue == option
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { by.wrappedValue = option }
+                } label: {
+                    Text(option.rawValue)
+                        .font(.outfit(12, on ? .semibold : .medium))
+                        .foregroundStyle(on ? p.fg : p.muted)
+                        .padding(.horizontal, 10)
+                        .frame(height: 26)
+                        .background {
+                            if on {
+                                RoundedRectangle(cornerRadius: 9).fill(p.card)
+                                    .shadow(color: .black.opacity(0.08), radius: 2, y: 1)
+                            }
+                        }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(2)
+        .background(p.chip, in: .rect(cornerRadius: 11))
     }
 }
 

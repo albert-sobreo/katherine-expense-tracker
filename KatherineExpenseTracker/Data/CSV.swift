@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 
 /// CSV import and export, so Kath can bring her Excel history in and keep a backup.
 ///
-/// Export columns: Date, Type, Amount, From, To, Note (dates as yyyy-MM-dd).
+/// Export columns: Date, Type, Amount, From, To, Note, Category (dates as yyyy-MM-dd).
 /// Import reads that, and also common spreadsheet headers: an "Account" column (her own account)
 /// plus an "Item"/"Payee"/"Description" column (who it was paid to or received from).
 /// Accounts that don't exist yet are created: her own ones under Mine, the rest as payees.
@@ -59,14 +59,15 @@ enum CSV {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "en_US_POSIX")
         fmt.dateFormat = "yyyy-MM-dd"
-        var lines = ["Date,Type,Amount,From,To,Note"]
+        var lines = ["Date,Type,Amount,From,To,Note,Category"]
         for e in entries.sorted(by: { $0.date < $1.date }) {
             let c = e.amountCentavos
             let amount = c % 100 == 0 ? String(c / 100) : String(format: "%.2f", Double(c) / 100)
             // Loan transfers export as "Loan" so they come back as loans on import.
             let type = e.kind == .transfer && e.isLoan ? "Loan" : e.kind.rawValue.capitalized
             let cols = [fmt.string(from: e.date), type, amount,
-                        e.from.map { EntriesView.describe($0) } ?? "", e.to.map { EntriesView.describe($0) } ?? "", e.note]
+                        e.from.map { EntriesView.describe($0) } ?? "", e.to.map { EntriesView.describe($0) } ?? "", e.note,
+                        e.category?.name ?? ""]
             lines.append(cols.map(escape).joined(separator: ","))
         }
         return lines.joined(separator: "\n") + "\n"
@@ -96,7 +97,7 @@ enum CSV {
         }
     }
 
-    private enum Column { case date, type, amount, from, to, account, other, note }
+    private enum Column { case date, type, amount, from, to, account, other, note, category }
 
     private static let headerNames: [Column: [String]] = [
         .date: ["date", "day", "transaction date"],
@@ -105,8 +106,9 @@ enum CSV {
         .from: ["from", "paid from", "pay from", "source"],
         .to: ["to", "paid to", "into", "destination"],
         .account: ["account", "bank", "wallet", "card"],
-        .other: ["item", "payee", "description", "name", "merchant", "particulars", "category"],
+        .other: ["item", "payee", "description", "name", "merchant", "particulars"],
         .note: ["note", "notes", "remarks", "memo", "details", "comment"],
+        .category: ["category", "categories", "type of expense"],
     ]
 
     private enum Role { case mine, payee }
@@ -124,7 +126,7 @@ enum CSV {
         }
         let hasHeader = map[.date] != nil && map[.amount] != nil
         if !hasHeader {
-            map = [.date: 0, .type: 1, .amount: 2, .from: 3, .to: 4, .note: 5]
+            map = [.date: 0, .type: 1, .amount: 2, .from: 3, .to: 4, .note: 5, .category: 6]
         }
 
         let me = Setup.me(in: context)
@@ -185,8 +187,14 @@ enum CSV {
             // Direction: explicit From/To columns, or her Account plus the other side (Item/Payee).
             var fromName = value(.from)
             var toName = value(.to)
+            // A Category column holding real categories sets the category. In a sheet with no payee column,
+            // anything else in it is treated as the payee, as before categories existed.
+            let categoryText = value(.category)
+            let category = SpendCategory.parse(categoryText)
             if fromName.isEmpty && toName.isEmpty {
-                let own = value(.account), other = value(.other)
+                let own = value(.account)
+                var other = value(.other)
+                if other.isEmpty, map[.other] == nil, category == nil { other = categoryText }
                 switch kind {
                 case .expense, .transfer: fromName = own; toName = other
                 case .income: fromName = other; toName = own
@@ -220,6 +228,10 @@ enum CSV {
             }
             let entry = Entry(amountCentavos: abs(signed), kind: kind, date: date, from: from, to: to, note: note)
             entry.isLoan = loan
+            if kind == .expense, let category {
+                entry.category = category
+                if let to, to.isPayee, to.defaultCategoryRaw.isEmpty { to.defaultCategoryRaw = category.rawValue }
+            }
             context.insert(entry)
             result.imported += 1
         }

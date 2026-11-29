@@ -23,6 +23,8 @@ final class Account {
     /// A payee is someone or something money goes to or comes from that Kath doesn't hold:
     /// Meralco, Grab, a store, her employer. Payees have no owner, no last 4 and no balance.
     var isPayee: Bool = false
+    /// Payees only: the category last used with this payee (SpendCategory raw value), filled in on the next expense.
+    var defaultCategoryRaw: String = ""
     /// A loan with one person (the owner). One tile per person nets everything out:
     /// above zero they owe Kath, below zero Kath owes them. Lending and paybacks are transfers.
     var isLoan: Bool = false

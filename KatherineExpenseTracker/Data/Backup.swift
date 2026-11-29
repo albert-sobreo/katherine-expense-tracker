@@ -15,10 +15,14 @@ struct Backup: Codable {
         var isPayee: Bool, isLoan: Bool, showOnHome: Bool
         var openingCentavos: Int, sortOrder: Int, createdAt: Date
         var ownerID: String?
+        /// Missing in backups made before categories.
+        var defaultCategoryRaw: String?
     }
     struct E: Codable {
         var amountCentavos: Int, kindRaw: String, date: Date, note: String, createdAt: Date, isLoan: Bool
         var fromID: String?, toID: String?
+        /// Missing in backups made before categories.
+        var categoryRaw: String?
     }
 
     var app = "Katherine"
@@ -55,11 +59,12 @@ struct Backup: Codable {
                   creditLimitCentavos: a.creditLimitCentavos, dueDay: a.dueDay,
                   isPayee: a.isPayee, isLoan: a.isLoan, showOnHome: a.showOnHome,
                   openingCentavos: a.openingCentavos, sortOrder: a.sortOrder, createdAt: a.createdAt,
-                  ownerID: a.owner.map { id($0) })
+                  ownerID: a.owner.map { id($0) }, defaultCategoryRaw: a.defaultCategoryRaw)
             },
             entries: entries.map { e in
                 E(amountCentavos: e.amountCentavos, kindRaw: e.kindRaw, date: e.date, note: e.note,
-                  createdAt: e.createdAt, isLoan: e.isLoan, fromID: e.from.map { id($0) }, toID: e.to.map { id($0) })
+                  createdAt: e.createdAt, isLoan: e.isLoan, fromID: e.from.map { id($0) }, toID: e.to.map { id($0) },
+                  categoryRaw: e.categoryRaw)
             })
     }
 
@@ -103,6 +108,7 @@ struct Backup: Codable {
             account.openingCentavos = a.openingCentavos
             account.sortOrder = a.sortOrder
             account.createdAt = a.createdAt
+            account.defaultCategoryRaw = a.defaultCategoryRaw ?? ""
             context.insert(account)
             accountByID[a.id] = account
         }
@@ -112,6 +118,7 @@ struct Backup: Codable {
                               to: e.toID.flatMap { accountByID[$0] }, note: e.note)
             entry.createdAt = e.createdAt
             entry.isLoan = e.isLoan
+            entry.categoryRaw = e.categoryRaw ?? ""
             context.insert(entry)
         }
         try? context.save()
