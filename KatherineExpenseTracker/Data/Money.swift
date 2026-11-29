@@ -21,6 +21,17 @@ enum Money {
         return value.formatted(.number.grouping(.automatic).precision(.fractionLength(decimals)))
     }
 
+    /// For VoiceOver, in the app's currency: "₱18,420" written out with the currency code, which VoiceOver
+    /// reads as "18,420 Philippine pesos"; "minus" in front when negative. Reads better than a bare sign and "k".
+    static func spoken(_ centavos: Int) -> String {
+        let c = Currency.current
+        let value = Decimal(abs(centavos)) / 100
+        let decimals = centavos % 100 == 0 || c.decimals == 0 ? 0 : 2
+        let text = value.formatted(.currency(code: c.code).locale(Locale(identifier: "en_US"))
+            .precision(.fractionLength(decimals)))
+        return (centavos < 0 ? "minus " : "") + text
+    }
+
     /// Short form for tiles: "₱3,240", "₱42.8k", "−₱12.4k".
     static func short(_ centavos: Int) -> String {
         let sign = centavos < 0 ? "−" : ""

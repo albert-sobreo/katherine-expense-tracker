@@ -38,7 +38,8 @@ struct LoanLineTile: View {
         .shadow(color: .black.opacity(Color.isLight(hex: line.colorHex) ? 0 : 0.22), radius: 1, y: 1)
         .frame(width: 88, height: 80)
         .scaleEffect(0.95)
+        .dynamicTypeSize(...DynamicTypeSize.compactMaximum)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(line.name) loan, \(line.status.lowercased()) \(Money.peso(abs(line.balance)))")
+        .accessibilityLabel("\(line.name) loan, \(line.status.lowercased()) \(Money.spoken(abs(line.balance)))")
     }
 }

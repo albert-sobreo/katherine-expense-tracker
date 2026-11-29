@@ -276,6 +276,8 @@ struct EntryView: View {
                     .font(.barlow(17, .medium))
             }
             .foregroundStyle(p.muted)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(date.formatted(.dateTime.weekday(.wide).month(.wide).day()))
         }
         .padding(.horizontal, 4)
         .frame(height: 40)
@@ -290,12 +292,15 @@ struct EntryView: View {
                 .tracking(1.8)
                 .foregroundStyle(.white.opacity(0.6))
                 .frame(maxWidth: .infinity, alignment: .leading)
+                // The Expense / Income / Transfer switch below already says this.
+                .accessibilityHidden(true)
 
             ZStack {
                 Text(Money.symbol)
                     .font(.barlow(34, .medium))
                     .foregroundStyle(.white.opacity(0.5))
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityHidden(true)
                 TextField("", text: $amountText, prompt: Text("0").foregroundStyle(.white.opacity(0.28)))
                     .textFieldStyle(.plain)
                     .font(.barlow(size, .semibold))
@@ -322,7 +327,7 @@ struct EntryView: View {
                         let clean = Self.sanitize(new)
                         if clean != new { amountText = clean }
                     }
-                    .accessibilityLabel("Amount in \(Currency.current.name)")
+                    .accessibilityLabel("\(kind.rawValue.capitalized) amount in \(Currency.current.name)")
             }
             .frame(height: 110)
             .animation(.easeOut(duration: 0.1), value: size)
@@ -360,6 +365,7 @@ struct EntryView: View {
                     .background(p.card, in: .rect(cornerRadius: 16))
                     .submitLabel(.done)
                     .onSubmit { noteFocused = false }
+                    .accessibilityLabel("Note")
                     .transition(.opacity.combined(with: .move(edge: .top)))
                 noteChips(p)
             }
@@ -464,6 +470,7 @@ struct EntryView: View {
                 } label: {
                     Text(k.rawValue.capitalized)
                         .font(.outfit(14, on ? .semibold : .medium))
+                        .lineLimit(1).minimumScaleFactor(0.75)
                         .foregroundStyle(on ? p.fg : p.muted)
                         .frame(maxWidth: .infinity)
                         .frame(height: 38)
@@ -596,7 +603,9 @@ struct EntryView: View {
                     withAnimation(Self.wheelAnimation) { showWheel = false }
                 }
                 dateChip(other ? date.formatted(.dateTime.month(.abbreviated).day().year()) : "Pick date",
-                         on: other || showWheel, p, icon: "calendar") {
+                         on: other || showWheel, p, icon: "calendar",
+                         spoken: other ? date.formatted(.dateTime.month(.wide).day().year()) : "Pick date",
+                         hint: showWheel ? "Hides the date wheel" : "Shows a date wheel") {
                     withAnimation(Self.wheelAnimation) { showWheel.toggle() }
                 }
             }
@@ -625,11 +634,12 @@ struct EntryView: View {
     }
 
     private func dateChip(_ title: String, on: Bool, _ p: Palette, icon: String? = nil,
+                          spoken: String? = nil, hint: String = "",
                           action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let icon { Image(systemName: icon).font(.system(size: 13, weight: .semibold)) }
-                Text(title).font(.outfit(14, .semibold)).lineLimit(1)
+                Text(title).font(.outfit(14, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
             }
             .padding(.horizontal, 14)
             .frame(maxWidth: .infinity)
@@ -639,6 +649,8 @@ struct EntryView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(spoken ?? title)
+        .accessibilityHint(hint)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -787,6 +799,7 @@ struct EntryView: View {
                                 .background(p.chip, in: .capsule)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityHint("Uses this as the note")
                     }
                 }
                 .padding(.horizontal, 2)
