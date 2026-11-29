@@ -30,6 +30,8 @@ struct ContentView: View {
         #if os(macOS)
         .focusEffectDisabled()
         #endif
+        // Optional Face ID lock (Settings > Security).
+        .appLockCover()
         .task { Setup.me(in: context) }
         // Starter categories on first launch; merges copies another device synced in (runs again when the count changes).
         .task(id: categories.count) { Categories.setUp(in: context) }
