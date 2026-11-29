@@ -50,6 +50,9 @@ struct WelcomePage: View {
             .accessibilityHidden(true)
 
             VStack(spacing: 12) {
+                Wordmark(size: 22)
+                    .foregroundStyle(p.muted)
+                    .padding(.bottom, 4)
                 Text("Every peso,\none row.")
                     .font(.outfit(36, .bold))
                     .multilineTextAlignment(.center)

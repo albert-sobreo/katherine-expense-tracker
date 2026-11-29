@@ -293,6 +293,13 @@ struct HomeView: View {
         .padding(.horizontal, 16)
     }
 
+    /// Days left in this month, today included.
+    private var daysLeftInMonth: Int? {
+        let cal = Calendar.current
+        guard let range = cal.range(of: .day, in: .month, for: .now) else { return nil }
+        return max(range.count - cal.component(.day, from: .now) + 1, 1)
+    }
+
     /// Progress toward the monthly budget, or a small link to set one.
     @ViewBuilder
     private func budgetBar(spent: Int, _ p: Palette) -> some View {
@@ -315,9 +322,16 @@ struct HomeView: View {
                             .font(.outfit(11, .semibold)).tracking(1.4)
                             .foregroundStyle(over ? rose : p.fg)
                         Spacer()
-                        Text("BUDGET \(Money.peso(budget))")
-                            .font(.outfit(11, .semibold)).tracking(1.4)
-                            .foregroundStyle(p.muted)
+                        if !over, isThisMonth, let days = daysLeftInMonth {
+                            // What you can still spend each day, today included, to stay within budget.
+                            Text("\(Money.peso((budget - spent) / days)) A DAY · \(days) \(days == 1 ? "DAY" : "DAYS")")
+                                .font(.outfit(11, .semibold)).tracking(1.4)
+                                .foregroundStyle(p.muted)
+                        } else {
+                            Text("BUDGET \(Money.peso(budget))")
+                                .font(.outfit(11, .semibold)).tracking(1.4)
+                                .foregroundStyle(p.muted)
+                        }
                     }
                 }
                 .contentShape(.rect)
