@@ -4,45 +4,63 @@ import UIKit
 #endif
 
 /// What shows over the app while it's locked, and in the app switcher while the lock is on.
+/// Always dark, with the app blurred behind it, like the "Face ID lock" design.
 struct LockScreen: View {
-    @Environment(\.colorScheme) private var scheme
     private let lock = AppLock.shared
+    private let p = Palette.of(.dark)
 
     var body: some View {
-        let p = Palette.of(scheme)
         VStack(spacing: 0) {
             Spacer()
-            Image(systemName: "lock.fill")
-                .font(.system(size: 26, weight: .semibold))
-                .frame(width: 72, height: 72)
-                .background(p.card, in: .circle)
-            Text("Kuarta")
-                .font(.outfit(28, .bold))
-                .padding(.top, 18)
-            Text("Locked")
-                .font(.outfit(15))
-                .foregroundStyle(p.muted)
-                .padding(.top, 2)
-                .opacity(lock.isLocked ? 1 : 0)
+            VStack(spacing: 6) {
+                Wordmark(size: 40)
+                Text("LOCKED")
+                    .font(.outfit(11, .semibold)).tracking(2.2)
+                    .foregroundStyle(p.muted)
+            }
+            Group {
+                Image(systemName: AppLock.methodIcon)
+                    .font(.system(size: 64, weight: .light))
+                    .padding(.top, 48)
+                    .accessibilityHidden(true)
+                Text("Your balances stay hidden until you unlock. Even in the app switcher.")
+                    .font(.outfit(15))
+                    .foregroundStyle(p.muted)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(3)
+                    .frame(maxWidth: 260)
+                    .padding(.top, 22)
+            }
+            .opacity(lock.isLocked ? 1 : 0)
             Spacer()
             Button {
                 Task { await lock.unlock() }
             } label: {
-                Label("Unlock with \(AppLock.methodName)", systemImage: AppLock.methodIcon)
+                Text("Unlock with \(AppLock.methodName)")
                     .font(.outfit(13, .semibold)).tracking(2).textCase(.uppercase)
                     .foregroundStyle(p.bg)
-                    .padding(.horizontal, 26).frame(height: 60)
-                    .background(p.fg, in: .capsule)
-                    .shadow(color: .black.opacity(scheme == .dark ? 0.5 : 0.28), radius: 14, y: 12)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 58)
+                    .background(p.fg, in: .rect(cornerRadius: 20))
+                    .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .disabled(lock.isAuthenticating)
             .opacity(lock.isLocked ? 1 : 0)
+            .frame(maxWidth: 440)
+            .padding(.horizontal, 24)
             .padding(.bottom, 40)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .foregroundStyle(p.fg)
-        .background(p.bg.ignoresSafeArea())
+        .background {
+            ZStack {
+                Rectangle().fill(.regularMaterial)
+                p.bg.opacity(0.62)
+            }
+            .ignoresSafeArea()
+        }
+        .environment(\.colorScheme, .dark)
         .font(.outfit(17))
     }
 }
@@ -76,7 +94,9 @@ struct AppLockCover: ViewModifier {
             .animation(.easeOut(duration: 0.2), value: show)
             #endif
             .onChange(of: phase, initial: true) { _, now in
-                if now == .active { Task { await lock.unlock() } }
+                guard now == .active else { return }
+                lock.cameBack()
+                Task { await lock.unlock() }
             }
     }
 }
@@ -143,6 +163,7 @@ private final class LockWindowAnchor: UIView {
     private func makeCover(in scene: UIWindowScene) -> UIWindow {
         let cover = UIWindow(windowScene: scene)
         cover.windowLevel = .alert + 1
+        cover.overrideUserInterfaceStyle = .dark
         let host = UIHostingController(rootView: LockScreen())
         host.view.backgroundColor = .clear
         cover.rootViewController = host

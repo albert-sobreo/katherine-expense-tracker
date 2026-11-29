@@ -25,6 +25,7 @@ struct LoanLineTile: View {
             .padding(.top, 10)
             .padding(.horizontal, 11)
             Text(Money.short(line.balance))
+                .privateAmount()
                 .font(.barlow(19))
                 .monospacedDigit()
                 .lineLimit(1)

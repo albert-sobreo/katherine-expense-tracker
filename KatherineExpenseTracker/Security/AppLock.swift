@@ -7,6 +7,20 @@ import LocalAuthentication
 final class AppLock {
     static let shared = AppLock()
     static let key = "appLockEnabled"
+    /// Seconds away before the app locks again (Settings > Privacy > Lock after). 0 = right away.
+    static let delayKey = "appLockDelay"
+    /// Settings > Privacy > Hide amounts on Home.
+    static let hideAmountsKey = "hideAmountsOnHome"
+
+    /// The choices for Lock after, in seconds, with their labels.
+    static let delays: [(seconds: Int, label: String)] = [
+        (0, "Immediately"), (60, "1 minute away"), (300, "5 minutes away"),
+        (900, "15 minutes away"), (3600, "1 hour away"),
+    ]
+
+    static func delayLabel(_ seconds: Int) -> String {
+        delays.first { $0.seconds == seconds }?.label ?? "Immediately"
+    }
 
     /// True while the app's content must stay behind the lock screen.
     private(set) var isLocked: Bool
@@ -19,10 +33,22 @@ final class AppLock {
 
     var isEnabled: Bool { UserDefaults.standard.bool(forKey: Self.key) }
 
-    /// Locks the app if the lock is on. Called when the whole app goes to the background.
+    /// When the whole app last went to the background, while waiting out Lock after.
+    private var awaySince: Date?
+
+    /// Called when the whole app goes to the background: locks now, or starts the Lock after clock.
     func lock() {
         guard isEnabled else { return }
-        isLocked = true
+        let delay = UserDefaults.standard.integer(forKey: Self.delayKey)
+        if delay <= 0 { isLocked = true } else if awaySince == nil { awaySince = .now }
+    }
+
+    /// Called when a window comes back: locks if the app was away longer than Lock after.
+    func cameBack() {
+        guard let since = awaySince else { return }
+        awaySince = nil
+        let delay = UserDefaults.standard.integer(forKey: Self.delayKey)
+        if isEnabled, Date.now.timeIntervalSince(since) >= Double(delay) { isLocked = true }
     }
 
     /// Shows the system prompt and opens the app when it succeeds. Does nothing if already open.
@@ -40,6 +66,7 @@ final class AppLock {
         guard await authenticate(reason: reason) else { return false }
         UserDefaults.standard.set(on, forKey: Self.key)
         isLocked = false
+        awaySince = nil
         return true
     }
 

@@ -2,7 +2,7 @@ import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
 
-/// The things rarely touched: accounts, Home accounts, budget, app lock, people, CSV, and backup and restore.
+/// The things rarely touched: accounts, Home accounts, budget, privacy, people, CSV, and backup and restore.
 struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
@@ -11,6 +11,8 @@ struct SettingsView: View {
     @Query(sort: \Entry.date) private var entries: [Entry]
     @AppStorage(Budget.key) private var budget = 0
     @AppStorage(AppLock.key) private var appLock = false
+    @AppStorage(AppLock.delayKey) private var lockDelay = 0
+    @AppStorage(AppLock.hideAmountsKey) private var hideAmounts = false
 
     @State private var showBudget = false
     @State private var showAccounts = false
@@ -56,8 +58,14 @@ struct SettingsView: View {
                             sub: budget > 0 ? Money.peso(budget) + " a month" : "Not set", p) { showBudget = true }
                     }
 
-                    group("Security", p) {
+                    group("Privacy", p) {
                         lockRow(p)
+                        if appLock {
+                            divider(p)
+                            lockAfterRow(p)
+                        }
+                        divider(p)
+                        toggleRow("Hide amounts on Home", "eye.slash", sub: "Blanks out totals, balances and entries", isOn: $hideAmounts, p)
                     }
 
                     group("People", p) {
@@ -203,23 +211,59 @@ struct SettingsView: View {
     /// App lock switch. Turning it on or off asks for Face ID first (AppLock.setEnabled).
     private func lockRow(_ p: Palette) -> some View {
         let available = AppLock.isAvailable
-        return Toggle(isOn: Binding(get: { appLock }, set: { on in
-            Task { await AppLock.shared.setEnabled(on) }
-        })) {
+        let method = AppLock.methodName
+        let title = method.hasPrefix("your") ? "Lock with passcode" : "Lock with \(method)"
+        return toggleRow(title, AppLock.methodIcon,
+                         sub: available ? "Ask for \(method) to open the app" : "Set a passcode on this device first",
+                         isOn: Binding(get: { appLock }, set: { on in
+                             Task { await AppLock.shared.setEnabled(on) }
+                         }), p)
+            .disabled(!available)
+            .opacity(available ? 1 : 0.5)
+    }
+
+    /// How long the app can be away before it locks again.
+    private func lockAfterRow(_ p: Palette) -> some View {
+        Menu {
+            Picker("Lock after", selection: $lockDelay) {
+                ForEach(AppLock.delays, id: \.seconds) { Text($0.label).tag($0.seconds) }
+            }
+        } label: {
             HStack(spacing: 14) {
-                Image(systemName: AppLock.methodIcon)
+                Image(systemName: "timer")
+                    .font(.system(size: 16, weight: .medium))
+                    .frame(width: 20)
+                Text("Lock after").font(.outfit(15, .semibold))
+                Spacer()
+                Text(AppLock.delayLabel(lockDelay))
+                    .font(.outfit(14)).foregroundStyle(p.muted)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(p.muted)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 60)
+            .contentShape(.rect)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .foregroundStyle(p.fg)
+    }
+
+    private func toggleRow(_ title: String, _ icon: String, sub: String, isOn: Binding<Bool>, _ p: Palette) -> some View {
+        Toggle(isOn: isOn) {
+            HStack(spacing: 14) {
+                Image(systemName: icon)
                     .font(.system(size: 16, weight: .medium))
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("App lock").font(.outfit(15, .semibold))
-                    Text(available ? "Ask for \(AppLock.methodName) to open the app" : "Set a passcode on this device first")
-                        .font(.outfit(12)).foregroundStyle(p.muted)
+                    Text(title).font(.outfit(15, .semibold))
+                    Text(sub).font(.outfit(12)).foregroundStyle(p.muted)
                 }
             }
         }
         .toggleStyle(.app)
-        .disabled(!available)
-        .opacity(available ? 1 : 0.5)
         .padding(.horizontal, 14)
         .frame(height: 60)
     }
