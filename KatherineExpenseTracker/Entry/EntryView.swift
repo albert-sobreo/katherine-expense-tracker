@@ -12,6 +12,10 @@ struct EntryView: View {
     var preselect: Account? = nil
     /// Opened from another app's link (DueDay after a bill is paid): an expense filled in, ready to save.
     var request: LogRequest? = nil
+    /// A recurring entry that's due: filled in with its next date. Saving logs it and moves the rule on.
+    var recurring: Recurring? = nil
+    /// Opened from Add recurring: starts with Repeat set to this.
+    var startRepeating: RepeatFrequency? = nil
 
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -60,6 +64,13 @@ struct EntryView: View {
     /// Width of the typed amount at full size, and the width the field has. Used to shrink the amount to fit.
     @State private var amountNaturalWidth: CGFloat = 0
     @State private var amountFieldWidth: CGFloat = 0
+    /// New entries only: also set this up to come due again. Nil logs it once.
+    @State private var repeatFrequency: RepeatFrequency?
+    /// With Repeat on: log it by itself on each date (Auto) instead of waiting on Home (Ask first).
+    @State private var repeatAuto = false
+
+    /// Repeat shows for a brand-new entry, not when editing, logging a due one, or filling from a link.
+    private var canRepeat: Bool { editing == nil && request == nil && recurring == nil }
 
     private static let amountMaxSize: CGFloat = 100
     private static let amountMinSize: CGFloat = 40
@@ -168,7 +179,8 @@ struct EntryView: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
                 .accessibilityLabel("Close")
-                PrimaryButton(title: editing == nil && request == nil ? "Save & new" : "Save", enabled: canSave, action: save)
+                PrimaryButton(title: recurring != nil ? "Log" : (editing == nil && request == nil ? "Save & new" : "Save"),
+                              enabled: canSave, action: save)
             }
             .padding(.horizontal, 16)
             .padding(.top, 8)
@@ -205,9 +217,13 @@ struct EntryView: View {
                 amountFocused = true
             } else if let request {
                 fill(from: request)
+            } else if let recurring {
+                load(recurring)
+                amountFocused = true
             } else {
                 applyDefaults()
                 if let preselect { pick(preselect) }
+                repeatFrequency = startRepeating
                 amountFocused = true
             }
             baseline = fingerprint
@@ -255,7 +271,7 @@ struct EntryView: View {
 
     private func header(_ p: Palette) -> some View {
         HStack {
-            Text(editing == nil ? "New entry" : "Edit entry").font(.outfit(17, .bold))
+            Text(editing != nil ? "Edit entry" : (recurring != nil ? "Log recurring" : "New entry")).font(.outfit(17, .bold))
             Spacer()
             if editing != nil {
                 Button { confirmDelete = true } label: {
@@ -361,13 +377,14 @@ struct EntryView: View {
         .onTapGesture { amountFocused = true }
     }
 
-    /// Optional extras under the rails, as equal tiles: Note and Receipt. More tiles can join the same row.
+    /// Optional extras under the rails, as equal tiles: Note, Receipt, and Repeat on new entries.
     /// The note field opens under the tiles; when editing, the receipt shows as a large photo card.
     private func extras(_ p: Palette) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 noteTile(p)
                 receiptTile(p)
+                if canRepeat { repeatTile(p) }
             }
             if showNote {
                 TextField("", text: $note, prompt: Text("Note").foregroundStyle(p.muted))
@@ -663,6 +680,54 @@ struct EntryView: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
+    /// The Repeat tile: off, or how often plus Auto / Ask first. Dark when on, like the other extras.
+    private func repeatTile(_ p: Palette) -> some View {
+        let on = repeatFrequency != nil
+        return Menu {
+            Picker("Repeat", selection: $repeatFrequency.animation(.easeOut(duration: 0.15))) {
+                Text("Don't repeat").tag(RepeatFrequency?.none)
+                ForEach(RepeatFrequency.allCases) { f in
+                    Text(f.describe(start: date)).tag(Optional(f))
+                }
+            }
+            .pickerStyle(.inline)
+            if on {
+                Picker("When it comes", selection: $repeatAuto) {
+                    Text("Ask first: wait on Home").tag(false)
+                    Text("Auto: log it on the day").tag(true)
+                }
+                .pickerStyle(.inline)
+            }
+        } label: {
+            Group {
+                if let f = repeatFrequency {
+                    VStack(spacing: 2) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "repeat").font(.system(size: 14, weight: .semibold))
+                            Text(f.label).font(.outfit(12, .semibold)).lineLimit(1)
+                        }
+                        Text("\(repeatAuto ? "Auto" : "Ask first") · next \(f.date(1, after: date).formatted(.dateTime.month(.abbreviated).day()))")
+                            .font(.outfit(11)).opacity(0.7).lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                } else {
+                    VStack(spacing: 4) {
+                        Image(systemName: "repeat").font(.system(size: 18, weight: .medium))
+                        Text("Repeat").font(.outfit(12, .medium))
+                    }
+                }
+            }
+            .foregroundStyle(on ? p.bg : p.fg)
+            .frame(maxWidth: .infinity)
+            .frame(height: 64)
+            .background(on ? p.fg : p.card, in: .rect(cornerRadius: 16))
+            .contentShape(.rect(cornerRadius: 16))
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .accessibilityLabel(repeatFrequency.map { "Repeats \($0.label), \(repeatAuto ? "Auto" : "Ask first")" } ?? "Repeat")
+    }
+
     // MARK: Logic
 
     /// Keeps digits, one decimal mark, and at most two decimals (none for yen or won), grouped every
@@ -905,10 +970,10 @@ struct EntryView: View {
          String(date.timeIntervalSinceReferenceDate)].joined(separator: "|")
     }
 
-    /// A new entry counts as changed once an amount or note is typed; an edited or repeated one once anything differs.
+    /// A new entry counts as changed once an amount or note is typed; an edited, repeated or recurring one once anything differs.
     private var dirty: Bool {
         // After Save & new, a repeated entry is a fresh blank one too.
-        if editing == nil && (template == nil || savedCount > 0) {
+        if editing == nil && recurring == nil && (template == nil || savedCount > 0) {
             return !amountText.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || receipt != nil
         }
         return baseline != nil && fingerprint != baseline
@@ -916,23 +981,32 @@ struct EntryView: View {
 
     /// Fills the screen from the entry being edited.
     private func load(_ e: Entry) {
-        if e.kind != kind {
-            skipDefaults = true
-            kind = e.kind
-        }
-        let c = e.amountCentavos
-        amountText = Self.sanitize(AmountText.editable(c))
-        note = e.note
-        showNote = !e.note.isEmpty
+        fillFields(kind: e.kind, centavos: e.amountCentavos, note: e.note, from: e.from, to: e.to, date: e.date, isLoan: e.isLoan)
         // A repeated entry is a new purchase: it doesn't take the old receipt.
         receipt = e === editing ? e.receipt : nil
-        fromID = e.from?.persistentModelID
-        toID = e.to?.persistentModelID
-        date = e.date
-        isLoan = e.isLoan
         // An older expense with no category shows its payee's usual one, the same one Analytics counts it under.
         categoryKey = e.category(in: allCategories)?.key
         categoryTouched = true
+    }
+
+    /// Fills the screen from a due recurring entry, dated its next due date.
+    private func load(_ r: Recurring) {
+        fillFields(kind: r.kind, centavos: r.amountCentavos, note: r.note, from: r.from, to: r.to, date: r.nextDue, isLoan: r.isLoan)
+    }
+
+    private func fillFields(kind k: EntryKind, centavos c: Int, note n: String, from: Account?, to: Account?,
+                            date d: Date, isLoan loan: Bool) {
+        if k != kind {
+            skipDefaults = true
+            kind = k
+        }
+        amountText = Self.sanitize(AmountText.editable(c))
+        note = n
+        showNote = !n.isEmpty
+        fromID = from?.persistentModelID
+        toID = to?.persistentModelID
+        date = d
+        isLoan = loan
     }
 
     private func save() {
@@ -962,24 +1036,48 @@ struct EntryView: View {
         }
         rememberAccounts()
         savedCount += 1
-        let entry = Entry(amountCentavos: amount, kind: kind, date: date,
-                          from: account(fromID), to: payee,
-                          note: note.trimmingCharacters(in: .whitespacesAndNewlines))
-        entry.isLoan = isLoan && loanOther != nil
-        if kind != .transfer {
-            entry.categoryKey = categoryKey ?? ""
-            rememberCategory(for: kind == .income ? entry.from : payee)
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        let loan = isLoan && loanOther != nil
+        // Repeat with a date after today only sets it up: the first one comes on that day.
+        let startsLater = canRepeat && repeatFrequency != nil && Calendar.current.startOfDay(for: date) > Calendar.current.startOfDay(for: .now)
+        if kind != .transfer { rememberCategory(for: kind == .income ? account(fromID) : payee) }
+        if !startsLater {
+            let entry = Entry(amountCentavos: amount, kind: kind, date: date, from: account(fromID), to: payee, note: trimmed)
+            entry.isLoan = loan
+            if kind != .transfer { entry.categoryKey = categoryKey ?? "" }
+            entry.receipt = receipt
+            context.insert(entry)
         }
-        entry.receipt = receipt
-        context.insert(entry)
+        if let recurring {
+            // A due one is logged: the rule moves on to its next date.
+            recurring.advance()
+        }
+        var repeats: RepeatFrequency?
+        if canRepeat, let f = repeatFrequency {
+            let rule = Recurring(amountCentavos: amount, kind: kind, frequency: f, startDate: date,
+                                 from: account(fromID), to: payee, note: trimmed)
+            rule.isLoan = loan
+            rule.autoLog = repeatAuto
+            // Logged today or earlier, this entry is the first date and the rule moves on to the next.
+            rule.handledCount = startsLater ? 0 : 1
+            context.insert(rule)
+            repeats = f
+        }
         try? context.save()
-        if request != nil {
-            // A one-off from another app: done, back to where you were.
+        if request != nil || recurring != nil {
+            // A one-off from another app, or a due recurring entry: done, back to where you were.
             dismiss()
             return
         }
 
-        withAnimation(.spring(response: 0.35)) { toast = "Saved \(Money.peso(amount)) · ready for the next one" }
+        let repeatNote = repeats.map { " · repeats \($0.label.lowercased())" } ?? " · ready for the next one"
+        withAnimation(.spring(response: 0.35)) {
+            toast = startsLater
+                ? "Set up \(Money.peso(amount)) · first on \(date.formatted(.dateTime.month(.abbreviated).day()))"
+                : "Saved \(Money.peso(amount))\(repeatNote)"
+        }
+        repeatFrequency = nil
+        repeatAuto = false
         amountText = ""
         note = ""
         showNote = false
