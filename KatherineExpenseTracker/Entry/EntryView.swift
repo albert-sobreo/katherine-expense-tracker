@@ -24,6 +24,11 @@ struct EntryView: View {
     @State private var amountText = ""
     @State private var note = ""
     @State private var showNote = false
+    /// Optional receipt photo, already shrunk to JPEG.
+    @State private var receipt: Data?
+    @State private var choosingPhoto = false
+    @State private var shootingPhoto = false
+    @State private var viewingReceipt = false
     @State private var fromID: PersistentIdentifier?
     @State private var toID: PersistentIdentifier?
     @State private var date = Date.now
@@ -176,6 +181,14 @@ struct EntryView: View {
             }
         }
         .sheet(item: $formChoice) { choice in AccountForm(owner: choice.person, payee: choice.payee) }
+        .receiptPicker($receipt, choosing: $choosingPhoto, shooting: $shootingPhoto)
+        .sheet(isPresented: $viewingReceipt) {
+            if let receipt {
+                ReceiptViewer(data: receipt,
+                              onReplace: { addReceipt() },
+                              onRemove: { withAnimation { self.receipt = nil } })
+            }
+        }
         .onAppear {
             if let editing {
                 load(editing)
@@ -256,11 +269,15 @@ struct EntryView: View {
         let dark = scheme == .dark
         let size = amountSize
         return VStack(spacing: 6) {
-            Text(kind.rawValue.uppercased())
-                .font(.outfit(11, .semibold))
-                .tracking(1.8)
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Text(kind.rawValue.uppercased())
+                    .font(.outfit(11, .semibold))
+                    .tracking(1.8)
+                    .foregroundStyle(.white.opacity(0.6))
+                Spacer()
+                receiptButton
+            }
+            .frame(height: 30)
 
             ZStack {
                 Text("₱")
@@ -345,6 +362,52 @@ struct EntryView: View {
         }
         .contentShape(.rect)
         .onTapGesture { amountFocused = true }
+    }
+
+    /// Top-right of the amount card: a small Receipt button, or the photo's thumbnail once one is added.
+    @ViewBuilder
+    private var receiptButton: some View {
+        if let receipt {
+            Button { viewingReceipt = true } label: {
+                ReceiptImage(data: receipt, maxPixels: 120)
+                    .frame(width: 30, height: 30)
+                    .clipShape(.rect(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.white.opacity(0.35), lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Receipt photo")
+            .transition(.scale.combined(with: .opacity))
+        } else {
+            let label = Label("Receipt", systemImage: "camera")
+                .font(.outfit(12, .semibold))
+                .foregroundStyle(.white.opacity(0.75))
+                .padding(.horizontal, 12).frame(height: 28)
+                .background(.white.opacity(0.1), in: .capsule)
+            if Receipt.canTakePhoto {
+                Menu {
+                    Button("Take photo", systemImage: "camera") { shootingPhoto = true }
+                    Button("Choose photo", systemImage: "photo.on.rectangle") { choosingPhoto = true }
+                } label: { label }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .fixedSize()
+                .accessibilityLabel("Add receipt photo")
+            } else {
+                Button { choosingPhoto = true } label: { label }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .accessibilityLabel("Add receipt photo")
+            }
+        }
+    }
+
+    /// Camera when there is one, else the photo library.
+    private func addReceipt() {
+        Task {
+            // Let the viewer finish closing before the next sheet opens.
+            try? await Task.sleep(for: .milliseconds(350))
+            if Receipt.canTakePhoto { shootingPhoto = true } else { choosingPhoto = true }
+        }
     }
 
     private func kindSwitch(_ p: Palette) -> some View {
@@ -695,7 +758,7 @@ struct EntryView: View {
     }
 
     private var fingerprint: String {
-        [String(describing: kind), String(isLoan), amountText, note, fromID.map { "\($0)" } ?? "", toID.map { "\($0)" } ?? "",
+        [String(describing: kind), String(isLoan), amountText, note, String(receipt?.count ?? -1), fromID.map { "\($0)" } ?? "", toID.map { "\($0)" } ?? "",
          String(date.timeIntervalSinceReferenceDate)].joined(separator: "|")
     }
 
@@ -703,7 +766,7 @@ struct EntryView: View {
     private var dirty: Bool {
         // After Save & new, a repeated entry is a fresh blank one too.
         if editing == nil && (template == nil || savedCount > 0) {
-            return !amountText.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return !amountText.isEmpty || !note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || receipt != nil
         }
         return baseline != nil && fingerprint != baseline
     }
@@ -718,6 +781,8 @@ struct EntryView: View {
         amountText = Self.sanitize(c % 100 == 0 ? String(c / 100) : String(format: "%.2f", Double(c) / 100))
         note = e.note
         showNote = !e.note.isEmpty
+        // A repeated entry is a new purchase: it doesn't take the old receipt.
+        receipt = e === editing ? e.receipt : nil
         fromID = e.from?.persistentModelID
         toID = e.to?.persistentModelID
         date = e.date
@@ -733,6 +798,7 @@ struct EntryView: View {
             editing.from = account(fromID)
             editing.to = account(toID)
             editing.note = note.trimmingCharacters(in: .whitespacesAndNewlines)
+            if editing.receipt != receipt { editing.receipt = receipt }
             editing.isLoan = isLoan && loanOther != nil
             try? context.save()
             dismiss()
@@ -752,6 +818,7 @@ struct EntryView: View {
                           from: account(fromID), to: payee,
                           note: note.trimmingCharacters(in: .whitespacesAndNewlines))
         entry.isLoan = isLoan && loanOther != nil
+        entry.receipt = receipt
         context.insert(entry)
         try? context.save()
         if request != nil {
@@ -765,6 +832,7 @@ struct EntryView: View {
         amountText = ""
         note = ""
         showNote = false
+        receipt = nil
         if kind == .expense { toID = nil }
         if kind == .income { fromID = nil }
         amountFocused = true
